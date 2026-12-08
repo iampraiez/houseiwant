@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* shadcn-style tokens — HOUSEIWANT is light-first. */
+:root {
+  --background: #fafaf8;
+  --foreground: #0c0d0f;
+  --card: #ffffff;
+  --card-foreground: #0c0d0f;
+  --muted: #f2f2ef;
+  --muted-foreground: #62646b;
+  --secondary: #f4f5f3;
+  --secondary-foreground: #0c0d0f;
+  --accent: #62b2fe;
+  --accent-foreground: #04121f;
+  --primary: #62b2fe;
+  --primary-foreground: #04121f;
+  --border: rgba(12, 13, 15, 0.08);
+  --input: rgba(12, 13, 15, 0.1);
+  --ring: #3b95ee;
+  --radius: 1rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: #62b2fe;
+  --color-brand-soft: #7dd3fc;
+  --color-brand-ink: #1f74d1;
+  --color-brand-tint: #eaf4ff;
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background: rgba(98, 178, 254, 0.3);
+    color: #0c0d0f;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+}
+
+/* Liquid-metal border: a conic highlight that travels around the button edge. */
+@property --lm-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes lm-spin {
+  to {
+    --lm-angle: 360deg;
+  }
+}
+
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* ---- Custom cursor (enabled from CursorEffects on fine pointers only) ---- */
+.custom-cursor,
+.custom-cursor * {
+  cursor: none !important;
+}
+
+.cursor-dot,
+.cursor-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 101;
+  pointer-events: none;
+  border-radius: 9999px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: transform;
+}
+
+.cursor-dot {
+  width: 14px;
+  height: 19px;
+  transition:
+    opacity 0.25s ease,
+    transform 0.08s linear;
+}
+
+.cursor-dot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px rgba(12, 13, 15, 0.25));
+}
+
+.cursor-dot path {
+  fill: #1f74d1;
+  stroke: #fafaf8;
+  stroke-linejoin: round;
+  stroke-width: 1.25px;
+}
+
+.cursor-ring {
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid rgba(98, 178, 254, 0.7);
+  transition:
+    opacity 0.25s ease,
+    background-color 0.3s ease,
+    border-color 0.3s ease;
+}
+
+.cursor-ring[data-hover] {
+  background-color: rgba(98, 178, 254, 0.14);
+  border-color: #62b2fe;
+}
+
+/* ---- Tap ripple ---- */
+@keyframes tap-ripple {
+  from {
+    transform: translate(-50%, -50%) scale(0.15);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+.tap-ripple {
+  position: fixed;
+  width: 54px;
+  height: 54px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(98, 178, 254, 0.85);
+  background: rgba(98, 178, 254, 0.1);
+  pointer-events: none;
+  animation: tap-ripple 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
