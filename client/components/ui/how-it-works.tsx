@@ -17,6 +17,7 @@ const VIEW_W = 400
 const VIEW_H = 520
 const CARD_WIDTH_PCT = 58
 const AUTO_PLAY_INTERVAL = 4200
+const MOBILE_STEP_LABELS = ['Account', 'Search', 'Connect', 'Offer', 'Keys']
 
 /* Dashed route between consecutive nodes. */
 const SEGMENTS = [
@@ -200,14 +201,14 @@ export function HowItWorks() {
   return (
     <div
       ref={rootRef}
-      className="mx-auto grid w-full max-w-6xl items-center gap-10 lg:grid-cols-[1fr_1.05fr] lg:gap-16"
+      className="mx-auto grid w-full max-w-6xl items-center gap-8 lg:grid-cols-[1fr_1.05fr] lg:gap-16"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocusCapture={() => setIsPaused(true)}
       onBlurCapture={() => setIsPaused(false)}
     >
       {/* Steps: a slim vertical timeline */}
-      <ol className="order-last lg:order-first">
+      <ol aria-label="How it works steps" className="order-last hidden lg:order-first lg:block">
         {STEPS.map((step, index) => {
           const isActive = index === active
           const isDone = index < active
@@ -217,7 +218,7 @@ export function HowItWorks() {
               {!isLast && (
                 <span
                   aria-hidden
-                  className="absolute left-[17px] top-[58px] -bottom-[6px] w-px overflow-hidden bg-foreground/10"
+                  className="absolute left-[26px] top-[56px] -bottom-[6px] w-px overflow-hidden bg-foreground/10"
                 >
                   <motion.span
                     className="block w-full origin-top bg-[#62B2FE]"
@@ -232,7 +233,10 @@ export function HowItWorks() {
                 type="button"
                 onClick={() => setActive(index)}
                 aria-current={isActive ? 'step' : undefined}
-                className="group flex w-full items-start gap-5 py-4 text-left sm:gap-6 sm:py-5"
+                className={cn(
+                  'group flex w-full items-start gap-4 rounded-2xl px-2 py-3 text-left transition-colors sm:gap-5 sm:py-4',
+                  isActive ? 'bg-white shadow-sm ring-1 ring-black/[0.04]' : 'hover:bg-white/70',
+                )}
               >
                 <span className="relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center">
                   {isActive && (
@@ -275,7 +279,7 @@ export function HowItWorks() {
                   <span
                     className={cn(
                       'block text-lg font-medium tracking-[-0.02em] transition-colors duration-500 sm:text-xl',
-                      isActive ? 'text-foreground' : 'text-foreground/40 group-hover:text-foreground/70',
+                      isActive ? 'text-foreground' : 'text-foreground/55 group-hover:text-foreground/80',
                     )}
                   >
                     {step.title}
@@ -289,7 +293,7 @@ export function HowItWorks() {
                         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                         className="block overflow-hidden"
                       >
-                        <span className="block max-w-md pt-2 text-[15px] leading-relaxed text-muted-foreground">
+                        <span className="block max-w-md pt-2 text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
                           {step.description}
                         </span>
                       </motion.span>
@@ -304,10 +308,38 @@ export function HowItWorks() {
 
       {/* Stage */}
       <div className="order-first mx-auto w-full max-w-[460px] lg:order-last lg:max-w-none">
+        <div className="overflow-hidden rounded-[2rem] border border-black/[0.06] bg-white shadow-[0_30px_70px_-48px_rgba(16,40,70,0.35)] lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none">
+          <div className="px-5 pb-1 pt-5 lg:hidden">
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-ink">
+                Step {active + 1} <span className="text-foreground/30">/ {STEPS.length}</span>
+              </p>
+              <span className="rounded-full bg-brand-tint px-2.5 py-1 text-[10px] font-medium text-brand-ink">
+                Your journey
+              </span>
+            </div>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={current.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2 }}
+                className="pb-3 pt-2"
+              >
+                <h3 className="text-xl font-semibold tracking-[-0.03em] text-foreground">
+                  {current.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {current.description}
+                </p>
+              </motion.div>
+            </AnimatePresence>
+          </div>
         <div
           ref={stageRef}
           onPointerMove={onStagePointerMove}
-          className="group/stage relative overflow-hidden rounded-[2rem] bg-white p-3 shadow-[0_40px_80px_-50px_rgba(16,40,70,0.35)] ring-1 ring-black/5 sm:rounded-[2.5rem] sm:p-4"
+          className="group/stage relative overflow-hidden bg-white p-2 sm:p-4 lg:rounded-[2.5rem] lg:p-4 lg:shadow-[0_40px_80px_-50px_rgba(16,40,70,0.35)] lg:ring-1 lg:ring-black/5"
         >
           <div
             aria-hidden
@@ -445,6 +477,57 @@ export function HowItWorks() {
             <p className="sr-only" aria-live="polite">
               Step {active + 1} of {STEPS.length}: {current.title}
             </p>
+          </div>
+            <div className="grid grid-cols-5 gap-1 border-t border-border/70 px-3 py-3 lg:hidden">
+              {STEPS.map((step, index) => {
+                const isActive = index === active
+                const isDone = index < active
+                return (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => setActive(index)}
+                    aria-label={`Step ${index + 1}: ${step.title}`}
+                    aria-current={isActive ? 'step' : undefined}
+                    className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-1 py-1.5 transition-colors hover:bg-muted/70 focus-visible:outline-offset-2"
+                  >
+                    <span
+                      className={cn(
+                        'flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition-colors',
+                        isActive && 'bg-primary text-primary-foreground',
+                        isDone && 'bg-brand-tint text-brand-ink',
+                        !isActive && !isDone && 'bg-foreground/[0.05] text-foreground/50',
+                      )}
+                    >
+                      {isDone ? (
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.5}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden
+                        >
+                          <path d="M20 6 9 17l-5-5" />
+                        </svg>
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <span
+                      className={cn(
+                        'w-full truncate text-center text-[10px] leading-tight',
+                        isActive ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      {MOBILE_STEP_LABELS[index]}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </div>
       </div>
