@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/package",
   "name": "houseiwant",
   "private": true,
   "version": "1.0.0",
@@ -24,8 +25,14 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "msw": "^3.0.13",
     "oxfmt": "^0.76.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0"
+  },
+  "msw": {
+    "workerDirectory": [
+      "public"
+    ]
   }
 }

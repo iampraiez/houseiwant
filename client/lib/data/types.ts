@@ -1,0 +1,228 @@
+export type PersonaRole = 'buyer' | 'renter' | 'seller' | 'admin'
+
+export type ListingMode = 'buy' | 'rent'
+
+export type ListingStatus =
+  | 'draft'
+  | 'pending_review'
+  | 'live'
+  | 'under_offer'
+  | 'sold'
+  | 'rented'
+  | 'expired'
+
+export type PropertyType = 'house' | 'condo' | 'townhome' | 'apartment'
+
+export interface ListingProvenance {
+  source: string
+  lastUpdated: string
+  publicRecordNote: string
+}
+
+export interface ListingHost {
+  id: string
+  name: string
+  role: 'Owner' | 'Landlord' | 'Listing Agent'
+  verified: boolean
+  responseTime: string
+}
+
+export interface Listing {
+  id: string
+  title: string
+  address: string
+  neighborhood: string
+  city: string
+  state: string
+  zip: string
+  mode: ListingMode
+  price: number
+  previousPrice?: number
+  beds: number
+  baths: number
+  sqft: number
+  yearBuilt: number
+  propertyType: PropertyType
+  status: ListingStatus
+  images: { url: string; alt: string }[]
+  description: string
+  amenities: string[]
+  /** Percentage coordinates (0-100) for the synchronized interactive map view. */
+  mapPos: { x: number; y: number }
+  provenance: ListingProvenance
+  taxAnnual?: number
+  hoaMonthly?: number
+  depositAmount?: number
+  availableFrom?: string
+  hasVirtualTour?: boolean
+  hasFloorPlan?: boolean
+  host: ListingHost
+  isOwnListing?: boolean
+  metrics: {
+    views: number
+    saves: number
+    inquiries: number
+    tours: number
+  }
+  moderationFeedback?: string
+}
+
+export interface SavedCollection {
+  id: string
+  name: string
+  listingIds: string[]
+}
+
+export interface SavedSearch {
+  id: string
+  name: string
+  mode: ListingMode
+  query: string
+  maxPrice?: number
+  minBeds?: number
+  alertFrequency: 'instant' | 'daily' | 'weekly'
+  createdAt: string
+}
+
+export type TourType = 'in_person' | 'virtual'
+export type TourStatus = 'requested' | 'confirmed' | 'completed' | 'cancelled'
+
+export interface TourRequest {
+  id: string
+  listingId: string
+  date: string
+  timeSlot: string
+  timezone: string
+  type: TourType
+  status: TourStatus
+  virtualLink?: string
+  postViewingNotes?: string
+  postViewingRating?: number
+}
+
+export interface ChatMessage {
+  id: string
+  sender: 'me' | 'other' | 'system'
+  senderName: string
+  text: string
+  timestamp: string
+  read: boolean
+  attachmentName?: string
+}
+
+export interface Conversation {
+  id: string
+  listingId: string
+  counterpartyName: string
+  counterpartyRole: string
+  unreadCount: number
+  lastActivity: string
+  messages: ChatMessage[]
+}
+
+export type TransactionKind = 'inquiry' | 'offer' | 'rental_application'
+
+export type TransactionStatus =
+  | 'inquiry_sent'
+  | 'submitted'
+  | 'under_review'
+  | 'countered'
+  | 'accepted'
+  | 'withdrawn'
+  | 'declined'
+
+export interface OfferVersion {
+  version: number
+  createdAt: string
+  createdBy: string
+  amount: number
+  deposit?: number
+  targetDate: string
+  financingType?: 'Pre-approved mortgage' | 'Cash' | 'Standard lease'
+  contingencies: string[]
+  note?: string
+}
+
+export interface AuditEntry {
+  id: string
+  timestamp: string
+  actor: string
+  action: string
+  source: 'platform' | 'external_update'
+}
+
+export interface TransactionItem {
+  id: string
+  kind: TransactionKind
+  listingId: string
+  counterpartyName: string
+  status: TransactionStatus
+  updatedAt: string
+  nextAction: string
+  externalBoundaryNote: string
+  versions: OfferVersion[]
+  auditLog: AuditEntry[]
+  conversationId?: string
+}
+
+export type ESignStatus = 'not_requested' | 'sent' | 'viewed' | 'signed'
+
+export interface DocumentItem {
+  id: string
+  title: string
+  category: 'Offer / Contract' | 'Rental Application' | 'Disclosure' | 'Identity / Proof' | 'Tour Notes'
+  listingId?: string
+  transactionId?: string
+  fileName: string
+  fileSize: string
+  uploadedAt: string
+  uploadedBy: string
+  version: number
+  eSignStatus: ESignStatus
+  partyOnly: boolean
+  retentionNotice: string
+}
+
+export interface NotificationItem {
+  id: string
+  category: 'price_drop' | 'message' | 'offer' | 'tour' | 'system'
+  title: string
+  body: string
+  timestamp: string
+  read: boolean
+  href: string
+}
+
+export interface ModerationItem {
+  id: string
+  targetType: 'listing' | 'message' | 'user'
+  targetId: string
+  title: string
+  reason: string
+  submittedBy: string
+  submittedAt: string
+  status: 'pending' | 'approved' | 'changes_requested' | 'rejected'
+  publicRecordSummary?: string
+}
+
+export interface UserProfile {
+  name: string
+  email: string
+  phone: string
+  location: string
+  persona: PersonaRole
+  currency?: 'USD' | 'NGN'
+  hasCompletedOnboarding?: boolean
+  verifications: {
+    email: boolean
+    phone: boolean
+    identity: 'verified' | 'pending' | 'unstarted'
+  }
+  notifications: {
+    priceDrops: { email: boolean; inApp: boolean }
+    messages: { email: boolean; inApp: boolean }
+    offers: { email: boolean; inApp: boolean }
+    tours: { email: boolean; inApp: boolean }
+  }
+  mfaEnabled: boolean
+}

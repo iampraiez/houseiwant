@@ -1,5 +1,6 @@
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Reveal } from '@/components/ui/reveal'
+import { BrandName } from '@/components/ui/logo'
 
 export function FinalCta() {
   return (
@@ -21,10 +22,10 @@ export function FinalCta() {
           <span className="font-serif font-normal italic tracking-[-0.02em] text-brand-ink">closer</span> than you think.
         </h2>
         <p className="mx-auto mt-6 max-w-md text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-          Join thousands of buyers, renters, and sellers who found their place with HOUSEIWANT.
+          Join thousands of buyers, renters, and sellers who found their place with <BrandName />.
         </p>
         <div className="mt-12">
-          <LiquidMetalButton href="#pricing" size="lg">
+          <LiquidMetalButton href="/signup" size="lg">
             Get Started
             <svg viewBox="0 0 24 24" className="h-4 w-4 text-[#7dd3fc] transition-transform duration-300 group-hover:translate-x-0.5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M5 12h14M13 6l6 6-6 6" />

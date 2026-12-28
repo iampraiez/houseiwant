@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "@/components/ui/logo";
 import { LiquidMetalButton } from "@/components/ui/liquid-metal-button";
-import { cn } from "@/lib/utils";
 
 const LINKS = [
   { label: "Buy", href: "#buy" },
@@ -15,14 +14,14 @@ const LINKS = [
 ];
 
 export function Navbar() {
-  const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const [atTop, setAtTop] = useState(true);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const syncScroll = () => setAtTop(window.scrollY <= 12);
+    syncScroll();
+    window.addEventListener("scroll", syncScroll, { passive: true });
+    return () => window.removeEventListener("scroll", syncScroll);
   }, []);
 
   useEffect(() => {
@@ -42,15 +41,16 @@ export function Navbar() {
 
   return (
     <>
-      <header
-        className={cn(
-          "fixed inset-x-0 top-0 z-50 transition-colors duration-500",
-          scrolled || open ? "bg-background/80 backdrop-blur-xl" : "bg-transparent",
-        )}
-      >
+      <div
+        aria-hidden
+        className={`pointer-events-none fixed inset-x-0 top-0 z-40 h-28 bg-gradient-to-b from-background via-background/90 to-transparent transition-opacity duration-300 sm:hidden ${
+          atTop ? "opacity-100" : "opacity-0"
+        }`}
+      />
+      <header className="absolute inset-x-0 top-0 z-50">
         <nav
           aria-label="Primary"
-          className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8 md:h-[72px]"
+          className="relative mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8 md:h-[72px]"
         >
           <a href="#top" aria-label="HOUSEIWANT home" className="rounded-md">
             <Logo />
@@ -61,7 +61,7 @@ export function Navbar() {
               <li key={link.href}>
                 <a
                   href={link.href}
-                  className="text-sm text-foreground/55 transition-colors hover:text-foreground"
+                  className="link-fill text-sm font-medium"
                 >
                   {link.label}
                 </a>
@@ -69,8 +69,14 @@ export function Navbar() {
             ))}
           </ul>
 
-          <div className="flex items-center gap-1">
-            <LiquidMetalButton href="#pricing" size="sm" className="hidden sm:inline-flex">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <a
+              href="/login"
+              className="link-fill text-sm font-medium"
+            >
+              Log in
+            </a>
+            <LiquidMetalButton href="/signup" size="sm" className="hidden md:inline-flex">
               Get Started
             </LiquidMetalButton>
             <button
@@ -109,6 +115,10 @@ export function Navbar() {
               onClick={() => setOpen(false)}
               className="absolute inset-0 h-full w-full bg-foreground/30 backdrop-blur-[2px]"
             />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-28 bg-gradient-to-b from-background via-background/90 to-transparent"
+            />
             <motion.aside
               id="mobile-menu"
               role="dialog"
@@ -118,24 +128,24 @@ export function Navbar() {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute inset-y-0 right-0 flex w-[min(85vw,22rem)] flex-col border-l border-border bg-background px-6 pb-8 pt-5 shadow-2xl"
+              className="absolute right-3 top-3 bottom-auto z-[2] flex max-h-[calc(100dvh-1.5rem)] w-[min(85vw,22rem)] flex-col overflow-y-auto rounded-2xl border border-border bg-background px-5 py-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between">
-                <a href="#top" aria-label="HOUSEIWANT home" onClick={() => setOpen(false)}>
-                  <Logo />
-                </a>
+              <div className="flex items-center justify-between pb-2">
+                <span className="text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
+                  Menu
+                </span>
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
                   aria-label="Close menu"
-                  className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted"
+                  className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-full text-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
                 >
                   <svg
                     viewBox="0 0 24 24"
-                    className="h-5 w-5"
+                    className="h-4 w-4"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth={1.5}
+                    strokeWidth={1.75}
                     strokeLinecap="round"
                     aria-hidden
                   >
@@ -143,22 +153,22 @@ export function Navbar() {
                   </svg>
                 </button>
               </div>
-              <ul className="mt-12 flex flex-col">
+              <ul className="flex flex-col">
                 {LINKS.map((link) => (
                   <li key={link.href} className="border-b border-border">
                     <a
                       href={link.href}
                       onClick={() => setOpen(false)}
-                      className="block py-4 text-xl tracking-tight text-foreground/80 transition-colors hover:text-foreground"
+                      className="block py-3 text-xl tracking-tight text-foreground/80 transition-colors hover:text-foreground"
                     >
                       {link.label}
                     </a>
                   </li>
                 ))}
               </ul>
-              <div className="mt-auto pt-8">
+              <div className="mt-4">
                 <LiquidMetalButton
-                  href="#pricing"
+                  href="/signup"
                   size="sm"
                   fullWidth
                   onClick={() => setOpen(false)}

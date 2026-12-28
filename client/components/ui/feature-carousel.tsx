@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Image from 'next/image'
-import { AnimatePresence, motion, useInView } from 'motion/react'
+import { AnimatePresence, motion, useInView, useReducedMotion } from 'motion/react'
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import {
   Agreement01Icon,
@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 interface Feature {
   id: string
   label: string
+  badge: string
   icon: IconSvgElement
   image: string
   alt: string
@@ -32,6 +33,7 @@ const FEATURES: Feature[] = [
   {
     id: 'smart-search',
     label: 'Smart Search',
+    badge: 'Smart filters',
     icon: Search01Icon,
     image: unsplash('1600596542815-ffad4c1539a9'),
     alt: 'Modern two-story home with a lit front lawn at dusk',
@@ -40,14 +42,16 @@ const FEATURES: Feature[] = [
   {
     id: 'verified-listings',
     label: 'Verified Listings',
+    badge: 'Verified feed',
     icon: CheckmarkBadge01Icon,
     image: unsplash('1600585154340-be6161a56a0c'),
     alt: 'Contemporary home exterior with large glass windows',
-    description: 'Every listing checked for ownership, photos, and pricing before it goes live.',
+    description: 'Listings synced from trusted feeds with identity-verified hosts and up-to-date pricing.',
   },
   {
     id: 'virtual-tours',
     label: 'Virtual Tours',
+    badge: '3D walkthrough',
     icon: VirtualRealityVr01Icon,
     image: unsplash('1600607687939-ce8a6c25118c'),
     alt: 'Bright open-plan living room with neutral furniture',
@@ -56,6 +60,7 @@ const FEATURES: Feature[] = [
   {
     id: 'instant-alerts',
     label: 'Instant Alerts',
+    badge: 'Real-time alert',
     icon: Notification03Icon,
     image: unsplash('1512917774080-9991f1c4c750'),
     alt: 'Luxury house with a swimming pool',
@@ -64,6 +69,7 @@ const FEATURES: Feature[] = [
   {
     id: 'secure-messaging',
     label: 'Secure Messaging',
+    badge: 'Private chat',
     icon: BubbleChatSecureIcon,
     image: unsplash('1600566753190-17f0baa2a6c3'),
     alt: 'Minimal kitchen with a marble island',
@@ -72,6 +78,7 @@ const FEATURES: Feature[] = [
   {
     id: 'offer-tracking',
     label: 'Offer Tracking',
+    badge: 'Live timeline',
     icon: Agreement01Icon,
     image: unsplash('1613490493576-7fde63acd811'),
     alt: 'White villa with palm trees and a pool',
@@ -80,6 +87,7 @@ const FEATURES: Feature[] = [
   {
     id: 'rental-applications',
     label: 'Rental Applications',
+    badge: 'Reusable profile',
     icon: DocumentValidationIcon,
     image: unsplash('1502672260266-1c1ef2d93688'),
     alt: 'Sunlit apartment living room with large windows',
@@ -88,10 +96,11 @@ const FEATURES: Feature[] = [
   {
     id: 'market-insights',
     label: 'Market Insights',
+    badge: 'Local data',
     icon: ChartIncreaseIcon,
     image: unsplash('1477959858617-67f85cf4f1df'),
     alt: 'City skyline at dusk',
-    description: 'Neighborhood prices, trends, and fair-value estimates you can trust.',
+    description: 'Neighborhood price history, listing trends, and local market data in one view.',
   },
 ]
 
@@ -110,6 +119,7 @@ export function FeatureCarousel() {
   const [isPaused, setIsPaused] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const isInView = useInView(rootRef, { amount: 0.3 })
+  const reduceMotion = useReducedMotion()
 
   const currentIndex = ((step % FEATURES.length) + FEATURES.length) % FEATURES.length
 
@@ -117,16 +127,30 @@ export function FeatureCarousel() {
     setStep((prev) => prev + 1)
   }, [])
 
+  const prevStep = useCallback(() => {
+    setStep((prev) => prev - 1)
+  }, [])
+
   const handleChipClick = (index: number) => {
     const diff = (index - currentIndex + FEATURES.length) % FEATURES.length
     if (diff > 0) setStep((s) => s + diff)
   }
 
+  const handleListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      e.preventDefault()
+      nextStep()
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      prevStep()
+    }
+  }
+
   useEffect(() => {
-    if (isPaused || !isInView) return
+    if (isPaused || !isInView || reduceMotion) return
     const interval = setInterval(nextStep, AUTO_PLAY_INTERVAL)
     return () => clearInterval(interval)
-  }, [nextStep, isPaused, isInView])
+  }, [nextStep, isPaused, isInView, reduceMotion])
 
   const getCardStatus = (index: number): CardStatus => {
     const diff = index - currentIndex
@@ -155,7 +179,10 @@ export function FeatureCarousel() {
           <div className="pointer-events-none absolute inset-x-0 top-0 z-40 h-12 bg-gradient-to-b from-[#62B2FE] via-[#62B2FE]/80 to-transparent md:h-20 lg:h-16" />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-12 bg-gradient-to-t from-[#62B2FE] via-[#62B2FE]/80 to-transparent md:h-20 lg:h-16" />
 
-          <div className="relative z-20 flex h-full w-full items-center justify-center lg:justify-start">
+          <div
+            className="relative z-20 flex h-full w-full items-center justify-center lg:justify-start"
+            onKeyDown={handleListKeyDown}
+          >
             {FEATURES.map((feature, index) => {
               const isActive = index === currentIndex
               const distance = index - currentIndex
@@ -274,7 +301,7 @@ export function FeatureCarousel() {
                   >
                     <div className="h-2 w-2 rounded-full bg-[#7dd3fc] shadow-[0_0_10px_rgba(125,211,252,0.9)]" />
                     <span className="text-[10px] font-medium uppercase tracking-[0.3em] text-white/80">
-                      Live listing
+                      {feature.badge}
                     </span>
                   </div>
                 </motion.div>

@@ -149,8 +149,7 @@ export function Hero() {
         aria-hidden
         className="pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[900px] max-w-[160vw] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(98,178,254,0.18),transparent)]"
       />
-
-      <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
+      <div className="relative z-10 mx-auto max-w-7xl px-5 sm:px-8">
         <div className="mx-auto max-w-4xl text-center">
           <motion.h1
             initial={{ opacity: 0, y: 20 }}
@@ -168,7 +167,7 @@ export function Hero() {
             transition={{ duration: 0.9, delay: 0.12, ease }}
             className="mx-auto mt-6 max-w-xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg"
           >
-            Verified listings, virtual tours, and offers you can track from first viewing to keys in hand.
+            Verified listings, virtual tours, and offer tracking from your first search to move-in.
             No noise, no pressure.
           </motion.p>
 
@@ -184,7 +183,14 @@ export function Hero() {
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
             </LiquidMetalButton>
-            <LiquidMetalButton href="#sell" fullWidth className="sm:w-auto">List your property</LiquidMetalButton>
+            <LiquidMetalButton
+              href="#sell"
+              fullWidth
+              className="sm:w-auto"
+              onClick={() => setMode('sell')}
+            >
+              List your property
+            </LiquidMetalButton>
           </motion.div>
         </div>
 
@@ -294,7 +300,7 @@ export function Hero() {
                     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
                       <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9 2-4-4" />
                     </svg>
-                    {mode === 'sell' ? 'Get estimate' : 'Search'}
+                    {mode === 'sell' ? 'Start listing' : 'Search'}
                   </LiquidMetalButton>
                 </form>
               </div>
@@ -306,7 +312,7 @@ export function Hero() {
             {[
               { k: '120k+', v: 'Verified listings' },
               { k: '4.9/5', v: 'Average rating' },
-              { k: '18 days', v: 'Median time to close' },
+              { k: '18 days', v: 'Avg. search to offer' },
             ].map((s) => (
               <div key={s.v}>
                 <dt className="sr-only">{s.v}</dt>

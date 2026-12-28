@@ -76,13 +76,13 @@ export function CursorEffects() {
 
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      const follow = reduced.matches ? 1 : 0.2;
+      const follow = reduced.matches ? 1 : 0.28;
       ring.x += (target.x - ring.x) * follow;
       ring.y += (target.y - ring.y) * follow;
-      const goal = (hover ? 1.6 : 1) * (pressed ? 0.85 : 1);
-      ring.s += (goal - ring.s) * (reduced.matches ? 1 : 0.18);
+      const goal = (hover ? 1.3 : 1) * (pressed ? 0.82 : 1);
+      ring.s += (goal - ring.s) * (reduced.matches ? 1 : 0.2);
       if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${target.x}px, ${target.y}px, 0) scale(${pressed ? 0.6 : hover ? 0 : 1})`;
+        dotRef.current.style.transform = `translate3d(${target.x}px, ${target.y}px, 0) scale(${pressed ? 0.88 : 1})`;
       }
       if (ringRef.current) {
         ringRef.current.style.transform = `translate3d(${ring.x}px, ${ring.y}px, 0) translate(-50%, -50%) scale(${ring.s.toFixed(3)})`;

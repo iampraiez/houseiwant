@@ -1,6 +1,6 @@
 'use client'
 
-import { motion, type Variants } from 'motion/react'
+import { motion, useReducedMotion, type Variants } from 'motion/react'
 
 const LINES: { words: string[]; accent?: boolean }[] = [
   { words: ['Don’t', 'just', 'search.'] },
@@ -25,6 +25,8 @@ const follow: Variants = {
 }
 
 export function Statement() {
+  const reduceMotion = useReducedMotion()
+
   return (
     <section
       aria-label="Our promise"
@@ -34,7 +36,7 @@ export function Statement() {
       <motion.div
         className="relative mx-auto max-w-7xl px-5 text-center sm:px-8"
         variants={container}
-        initial="hidden"
+        initial={reduceMotion ? 'visible' : 'hidden'}
         whileInView="visible"
         viewport={{ once: true, amount: 0.35 }}
       >
