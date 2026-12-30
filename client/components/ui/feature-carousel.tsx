@@ -268,7 +268,7 @@ export function FeatureCarousel() {
                     alt={feature.alt}
                     fill
                     sizes="(min-width: 768px) 420px, 80vw"
-                    priority={index < 2}
+                    loading={index < 3 || isActive ? 'eager' : 'lazy'}
                     className={cn(
                       'object-cover transition-all duration-700',
                       isActive ? 'blur-0 grayscale-0' : 'blur-[2px] brightness-75 grayscale',

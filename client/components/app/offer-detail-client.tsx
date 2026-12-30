@@ -160,6 +160,7 @@ export function OfferDetailClient({ id }: { id: string }) {
                 src={listing.images[0].url}
                 alt={listing.images[0].alt}
                 fill
+                loading="eager"
                 sizes="112px"
                 className="object-cover transition-transform duration-500 hover:scale-[1.03]"
               />

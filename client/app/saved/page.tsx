@@ -525,6 +525,7 @@ export default function SavedPage() {
                           src={item.images[0].url}
                           alt={item.images[0].alt}
                           fill
+                          loading="eager"
                           sizes="260px"
                           className="object-cover"
                         />
@@ -711,7 +712,7 @@ export default function SavedPage() {
       ) : (
         /* Saved listings grid — unobstructed photography */
         <section className="mt-7 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleListings.map((item) => {
+          {visibleListings.map((item, idx) => {
             const isSelected = selectedIds.includes(item.id)
             const dropped =
               item.previousPrice !== undefined && item.previousPrice > item.price
@@ -734,6 +735,7 @@ export default function SavedPage() {
                     src={item.images[0].url}
                     alt={item.images[0].alt}
                     fill
+                    loading={idx < 3 ? 'eager' : 'lazy'}
                     sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                     className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]"
                   />

@@ -523,6 +523,7 @@ export default function MessagesPage() {
                     src={activeListing.images[0].url}
                     alt={activeListing.images[0].alt}
                     fill
+                    loading="eager"
                     sizes="300px"
                     className="object-cover"
                   />

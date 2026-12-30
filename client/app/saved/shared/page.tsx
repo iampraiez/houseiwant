@@ -144,7 +144,7 @@ function SharedCollectionContent() {
           </section>
         ) : (
           <section className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
-            {sharedListings.map((item) => {
+            {sharedListings.map((item, idx) => {
               const isSaved = savedIds.includes(item.id)
               return (
                 <article key={item.id} className="group flex flex-col">
@@ -157,6 +157,7 @@ function SharedCollectionContent() {
                       src={item.images[0].url}
                       alt={item.images[0].alt}
                       fill
+                      loading={idx < 3 ? 'eager' : 'lazy'}
                       sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                       className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]"
                     />

@@ -649,6 +649,7 @@ function ListingWizardContent() {
                           src={img.url}
                           alt={img.alt}
                           fill
+                          loading={idx < 3 ? 'eager' : 'lazy'}
                           sizes="280px"
                           className="object-cover"
                         />
@@ -1022,6 +1023,7 @@ function ListingWizardContent() {
                         src={images[0].url}
                         alt={images[0].alt}
                         fill
+                        loading="eager"
                         sizes="380px"
                         className="object-cover"
                       />

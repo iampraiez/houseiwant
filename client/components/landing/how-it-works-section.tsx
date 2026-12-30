@@ -99,6 +99,7 @@ function StepPreview({ stepId }: { stepId: StepDef['id'] }) {
             src={heroHome}
             alt="Light-filled modern home"
             fill
+            loading="eager"
             sizes="448px"
             className="object-cover"
           />

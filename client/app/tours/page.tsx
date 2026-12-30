@@ -371,7 +371,7 @@ export default function ToursPage() {
         </section>
       ) : (
         <section className="mt-7 grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {filteredTours.map((tour) => {
+          {filteredTours.map((tour, idx) => {
             const listing = listings.find((l) => l.id === tour.listingId)
             const badge = STATUS_BADGE[tour.status]
             const isRescheduling = rescheduleId === tour.id
@@ -400,6 +400,7 @@ export default function ToursPage() {
                           src={listing.images[0].url}
                           alt={listing.images[0].alt}
                           fill
+                          loading={idx < 2 ? 'eager' : 'lazy'}
                           sizes="112px"
                           className="object-cover"
                         />

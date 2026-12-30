@@ -214,7 +214,8 @@ export function Hero() {
                 src={heroHome}
                 alt="Bright modern home with timber facade and a green lawn on a sunny morning"
                 fill
-                priority
+                loading="eager"
+                fetchPriority="high"
                 placeholder="blur"
                 sizes="(min-width: 1152px) 1152px, 100vw"
                 className="object-cover"

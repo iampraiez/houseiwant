@@ -767,6 +767,7 @@ export default function AdminPage() {
                           src={activeModListing.images[0].url}
                           alt={activeModListing.images[0].alt}
                           fill
+                          loading="eager"
                           sizes="96px"
                           className="object-cover"
                         />

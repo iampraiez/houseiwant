@@ -240,7 +240,7 @@ export default function MyListingsPage() {
         </section>
       ) : (
         <section className="mt-7 grid grid-cols-1 gap-x-8 gap-y-10 lg:grid-cols-2">
-          {filtered.map((item) => {
+          {filtered.map((item, idx) => {
             const meta = STATUS_META[item.status]
             const isPublicLive =
               (item.status === 'live' || item.status === 'under_offer') &&
@@ -264,6 +264,7 @@ export default function MyListingsPage() {
                         src={item.images[0].url}
                         alt={item.images[0].alt}
                         fill
+                        loading={idx < 2 ? 'eager' : 'lazy'}
                         sizes="160px"
                         className="object-cover transition-transform duration-500 hover:scale-[1.03]"
                       />

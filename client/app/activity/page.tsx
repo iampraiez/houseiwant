@@ -275,7 +275,7 @@ function ActivityContent() {
         <section className="mt-7 grid grid-cols-1 gap-8 lg:grid-cols-12">
           {/* Left 5 cols: Transaction cards */}
           <div className="space-y-3 lg:col-span-5">
-            {filtered.map((tx) => {
+            {filtered.map((tx, idx) => {
               const listing = listings.find((l) => l.id === tx.listingId)
               const meta = STATUS_META[tx.status]
               const latest = tx.versions[tx.versions.length - 1]
@@ -304,6 +304,7 @@ function ActivityContent() {
                           src={listing.images[0].url}
                           alt={listing.images[0].alt}
                           fill
+                          loading={idx < 3 ? 'eager' : 'lazy'}
                           sizes="64px"
                           className="object-cover"
                         />
