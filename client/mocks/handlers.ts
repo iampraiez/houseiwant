@@ -114,12 +114,36 @@ export const handlers = [
     await delay(260)
     const body = (await request.json()) as { email?: string }
     const db = readDb()
-    const isNewEmail =
-      Boolean(body.email) && body.email!.toLowerCase() !== db.user.email.toLowerCase()
+    const cleanEmail = (body.email ?? '').trim().toLowerCase()
+    const isAdminAccount = cleanEmail === 'admin@houseiwant.com'
+
+    if (isAdminAccount) {
+      db.user = {
+        ...db.user,
+        name: 'Admin Operator',
+        email: 'admin@houseiwant.com',
+        persona: 'admin',
+        isAdmin: true,
+        hasCompletedOnboarding: true,
+        verifications: { email: true, phone: true, identity: 'verified' },
+      }
+      writeDb(db)
+      return HttpResponse.json({
+        ok: true,
+        user: db.user,
+        isAdmin: true,
+        needsOnboarding: false,
+      })
+    }
+
+    const isNewEmail = Boolean(cleanEmail) && cleanEmail !== db.user.email.toLowerCase()
     if (body.email) {
       db.user = {
         ...db.user,
-        email: body.email,
+        name: db.user.isAdmin ? 'Maya Lin' : db.user.name,
+        email: body.email.trim(),
+        persona: db.user.persona === 'admin' ? 'buyer' : db.user.persona,
+        isAdmin: false,
         hasCompletedOnboarding: isNewEmail ? false : (db.user.hasCompletedOnboarding ?? true),
       }
       writeDb(db)
@@ -127,6 +151,7 @@ export const handlers = [
     return HttpResponse.json({
       ok: true,
       user: db.user,
+      isAdmin: false,
       needsOnboarding: !db.user.hasCompletedOnboarding,
     })
   }),
@@ -503,6 +528,24 @@ export const handlers = [
     return HttpResponse.json(created, { status: 201 })
   }),
 
+  http.post('/api/documents/:id/esign', async ({ params }) => {
+    await delay(140)
+    const db = readDb()
+    db.documents = db.documents.map((d) =>
+      d.id === String(params.id) ? { ...d, eSignStatus: 'sent' } : d,
+    )
+    writeDb(db)
+    return HttpResponse.json({ ok: true })
+  }),
+
+  http.delete('/api/documents/:id', async ({ params }) => {
+    await delay(120)
+    const db = readDb()
+    db.documents = db.documents.filter((d) => d.id !== String(params.id))
+    writeDb(db)
+    return new HttpResponse(null, { status: 204 })
+  }),
+
   // Moderation & flagging
   http.post('/api/moderation/flag', async ({ request }) => {
     await delay(150)
@@ -532,5 +575,60 @@ export const handlers = [
     db.notifications = db.notifications.map((n) => ({ ...n, read: true }))
     writeDb(db)
     return HttpResponse.json({ ok: true })
+  }),
+
+  // Billing / subscription
+  http.post('/api/billing/subscribe', async ({ request }) => {
+    await delay(320)
+    const body = (await request.json()) as {
+      plan: 'free' | 'plus'
+      billing?: 'monthly' | 'yearly'
+      currency?: 'USD' | 'NGN'
+    }
+    const db = readDb()
+    db.user = {
+      ...db.user,
+      currency: body.currency ?? db.user.currency,
+      subscription: {
+        plan: body.plan,
+        billing: body.plan === 'plus' ? (body.billing ?? 'yearly') : undefined,
+        status: 'active',
+      },
+    }
+    writeDb(db)
+    return HttpResponse.json({ ok: true, subscription: db.user.subscription })
+  }),
+
+  // Admin Layer 2 integration live ping / sync
+  http.post('/api/admin/integrations/:id/ping', async ({ params }) => {
+    const latencyMs = Math.floor(65 + Math.random() * 140)
+    await delay(latencyMs)
+    return HttpResponse.json({
+      id: String(params.id),
+      status: 'operational',
+      latencyMs,
+      checkedAt: 'Just now',
+    })
+  }),
+
+  // Support tickets
+  http.post('/api/support/tickets', async ({ request }) => {
+    await delay(220)
+    const body = (await request.json()) as {
+      category: string
+      subject: string
+      message: string
+    }
+    return HttpResponse.json(
+      {
+        id: `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
+        category: body.category,
+        subject: body.subject,
+        message: body.message,
+        status: 'open',
+        createdAt: 'Just now',
+      },
+      { status: 201 },
+    )
   }),
 ]

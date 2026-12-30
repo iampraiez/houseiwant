@@ -2,14 +2,17 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import { BrandName } from '@/components/ui/logo'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { UserAvatar } from '@/components/ui/user-avatar'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
 import type { PersonaRole } from '@/lib/data/types'
 import { CommandPalette } from '@/components/app/command-palette'
 import { NotificationsDrawer } from '@/components/app/notifications-drawer'
+import { PageCoachmark } from '@/components/app/page-coachmark'
 import { cn } from '@/lib/utils'
 
 type NavIconKind =
@@ -32,11 +35,11 @@ interface NavItem {
   badge?: number
 }
 
+// Consumer-only view switcher (Admin access is strictly server-issued via `user.isAdmin`, never self-selectable)
 const PERSONAS: { id: PersonaRole; label: string }[] = [
   { id: 'buyer', label: 'Buyer' },
   { id: 'renter', label: 'Renter' },
   { id: 'seller', label: 'Seller' },
-  { id: 'admin', label: 'Admin' },
 ]
 
 function NavIcon({ kind, className }: { kind: NavIconKind; className?: string }) {
@@ -115,7 +118,19 @@ function NavIcon({ kind, className }: { kind: NavIconKind; className?: string })
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
   const { user, setPersona, notifications, conversations, tours, moderationQueue } = useHouseIWant()
+
+  // Strict email-verification gate + redirect Admin away from consumer /dashboard
+  useEffect(() => {
+    if (!user.verifications.email) {
+      router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
+      return
+    }
+    if (user.isAdmin && pathname === '/dashboard') {
+      router.replace('/admin')
+    }
+  }, [user.verifications.email, user.email, user.isAdmin, pathname, router])
 
   const [collapsed, setCollapsed] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -123,7 +138,37 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [personaOpen, setPersonaOpen] = useState(false)
 
-  const unreadNotifications = notifications.filter((n) => !n.read).length
+  // Close persona popover & mobile drawer on Escape / click-outside
+  useEffect(() => {
+    if (!personaOpen && !mobileOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (personaOpen && !target?.closest('[data-persona-menu]')) {
+        setPersonaOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPersonaOpen(false)
+        setMobileOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [personaOpen, mobileOpen])
+
+  const unreadNotifications = notifications.filter((n) => {
+    if (n.read) return false
+    if (n.category === 'price_drop') return user.notifications.priceDrops.inApp
+    if (n.category === 'message') return user.notifications.messages.inApp
+    if (n.category === 'offer') return user.notifications.offers.inApp
+    if (n.category === 'tour') return user.notifications.tours.inApp
+    return true
+  }).length
   const unreadMessages = conversations.reduce((sum, c) => sum + c.unreadCount, 0)
   const upcomingToursCount = tours.filter((t) => t.status === 'requested' || t.status === 'confirmed').length
   const pendingModeration = moderationQueue.filter((m) => m.status === 'pending').length
@@ -144,29 +189,41 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const primaryNav: NavItem[] = [
-    { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
-    { label: 'Explore', href: '/search', icon: 'search' },
-    { label: 'Saved', href: '/saved', icon: 'saved' },
-    { label: 'Tours', href: '/tours', icon: 'tours', badge: upcomingToursCount || undefined },
-    { label: 'Activity', href: '/activity', icon: 'activity' },
-    { label: 'Messages', href: '/messages', icon: 'messages', badge: unreadMessages || undefined },
-    { label: 'Documents', href: '/documents', icon: 'documents' },
-  ]
+  const isAdminSession = Boolean(user.isAdmin)
 
-  const manageNav: NavItem[] = [
-    ...(user.persona === 'seller'
-      ? [{ label: 'My Listings', href: '/my-listings', icon: 'listings' as const }]
-      : []),
-    ...(user.persona === 'admin'
-      ? [{ label: 'Admin', href: '/admin', icon: 'admin' as const, badge: pendingModeration || undefined }]
-      : []),
-  ]
+  const primaryNav: NavItem[] = isAdminSession
+    ? [
+        {
+          label: 'Admin Console',
+          href: '/admin',
+          icon: 'admin',
+          badge: pendingModeration || undefined,
+        },
+      ]
+    : [
+        { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
+        { label: 'Explore', href: '/search', icon: 'search' },
+        { label: 'Saved', href: '/saved', icon: 'saved' },
+        { label: 'Tours', href: '/tours', icon: 'tours', badge: upcomingToursCount || undefined },
+        { label: 'Activity', href: '/activity', icon: 'activity' },
+        { label: 'Messages', href: '/messages', icon: 'messages', badge: unreadMessages || undefined },
+        { label: 'Documents', href: '/documents', icon: 'documents' },
+      ]
 
-  const secondaryNav: NavItem[] = [
-    { label: 'Account', href: '/account', icon: 'account' },
-    { label: 'Help Centre', href: '/help', icon: 'help' },
-  ]
+  const manageNav: NavItem[] = isAdminSession
+    ? []
+    : [
+        ...(user.persona === 'seller'
+          ? [{ label: 'My Listings', href: '/my-listings', icon: 'listings' as const }]
+          : []),
+      ]
+
+  const secondaryNav: NavItem[] = isAdminSession
+    ? [{ label: 'Help Centre', href: '/help', icon: 'help' }]
+    : [
+        { label: 'Account', href: '/account', icon: 'account' },
+        { label: 'Help Centre', href: '/help', icon: 'help' },
+      ]
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
@@ -176,6 +233,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     .join('')
     .slice(0, 2)
     .toUpperCase()
+
+  if (!user.verifications.email) {
+    return (
+      <div className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:px-8">
+        <PageSkeleton variant="split" />
+      </div>
+    )
+  }
 
   return (
     <div className="flex min-h-dvh text-foreground">
@@ -194,8 +259,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         >
           <Link
-            href="/dashboard"
-            aria-label="HOUSEIWANT dashboard"
+            href={isAdminSession ? '/admin' : '/dashboard'}
+            aria-label={isAdminSession ? 'HOUSEIWANT admin console' : 'HOUSEIWANT dashboard'}
             className="flex items-center gap-2 overflow-hidden"
           >
             <svg
@@ -339,7 +404,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         {/* Sidebar Footer: User + Persona Switcher */}
-        <div className="relative border-t border-black/[0.05] p-2.5">
+        <div data-persona-menu className="relative border-t border-black/[0.05] p-2.5">
           {collapsed && (
             <motion.button
               type="button"
@@ -361,23 +426,47 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           <button
             type="button"
+            data-tour="sidebar-persona"
             onClick={() => {
               haptic.tap()
-              setPersonaOpen((v) => !v)
+              if (isAdminSession) {
+                router.push('/login')
+              } else {
+                setPersonaOpen((v) => !v)
+              }
             }}
+            title={isAdminSession ? 'Sign out to switch account' : 'Switch view'}
             className={cn(
               'flex w-full items-center gap-2.5 rounded-xl p-2 text-left transition-colors hover:bg-black/[0.035]',
               collapsed && 'justify-center p-1.5',
             )}
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAF4FF] text-xs font-semibold text-[#1f74d1]">
-              {initials}
-            </span>
+            <UserAvatar
+              name={user.name}
+              avatarUrl={user.avatarUrl}
+              isPlus={!isAdminSession && user.subscription?.plan === 'plus'}
+              size="sm"
+            />
             {!collapsed && (
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-foreground">{user.name}</p>
-                <p className="truncate text-[11px] capitalize text-muted-foreground">
-                  {user.persona} view
+                <p className="flex items-center gap-1.5 truncate text-[11px] capitalize text-muted-foreground">
+                  {isAdminSession ? (
+                    <span className="font-medium text-[#1f74d1]">Administrator · Sign out</span>
+                  ) : (
+                    <>
+                      <span>{user.persona}</span>
+                      <span className="opacity-40">·</span>
+                      {user.subscription?.plan === 'plus' ? (
+                        <span className="inline-flex items-center gap-0.5 font-medium text-[#1f74d1]">
+                          <span aria-hidden>✦</span>
+                          Plus
+                        </span>
+                      ) : (
+                        <span>Free</span>
+                      )}
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -447,6 +536,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex justify-center">
             <button
               type="button"
+              data-tour="quick-search"
               onClick={() => {
                 haptic.tap()
                 setCmdOpen(true)
@@ -484,11 +574,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             </motion.button>
 
             <Link
-              href="/account"
-              aria-label="Account settings"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF4FF] text-xs font-semibold text-[#1f74d1] lg:hidden"
+              href={isAdminSession ? '/admin' : '/account'}
+              aria-label={isAdminSession ? 'Admin console' : 'Account settings'}
+              className="lg:hidden"
             >
-              {initials}
+              <UserAvatar
+                name={user.name}
+                avatarUrl={user.avatarUrl}
+                isPlus={!isAdminSession && user.subscription?.plan === 'plus'}
+                size="sm"
+              />
             </Link>
           </div>
         </header>
@@ -520,7 +615,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="fixed bottom-0 left-0 top-0 z-10 flex w-[min(82vw,18rem)] flex-col border-r border-black/[0.08] bg-[#fafaf8] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl"
             >
               <div className="flex items-center justify-between pb-4">
-                <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2">
+                <Link
+                  href={isAdminSession ? '/admin' : '/dashboard'}
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center gap-2"
+                >
                   <svg viewBox="0 0 24 24" className="h-5 w-5 text-[#62B2FE]" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
                   </svg>
@@ -566,29 +665,45 @@ export function AppShell({ children }: { children: ReactNode }) {
               </nav>
 
               <div className="mt-4 border-t border-border pt-4">
-                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                  View as
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {PERSONAS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        haptic.tap()
-                        setPersona(p.id)
-                      }}
-                      className={cn(
-                        'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors',
-                        user.persona === p.id
-                          ? 'bg-[#62B2FE] text-[#04121f]'
-                          : 'bg-muted text-foreground/75',
-                      )}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
+                {isAdminSession ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic.tap()
+                      setMobileOpen(false)
+                      router.push('/login')
+                    }}
+                    className="flex w-full items-center justify-center rounded-xl bg-red-50/80 px-3 py-2 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70"
+                  >
+                    Sign out (Administrator)
+                  </button>
+                ) : (
+                  <>
+                    <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                      View as
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {PERSONAS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            haptic.tap()
+                            setPersona(p.id)
+                          }}
+                          className={cn(
+                            'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors',
+                            user.persona === p.id
+                              ? 'bg-[#EAF4FF] text-[#1f74d1] ring-1 ring-[#62B2FE]/45'
+                              : 'bg-muted text-foreground/75',
+                          )}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </motion.aside>
           </div>
@@ -598,6 +713,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Global Overlays */}
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
       <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
+      <PageCoachmark />
     </div>
   )
 }

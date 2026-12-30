@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -152,6 +152,29 @@ function SearchContent() {
   const [alertFreq, setAlertFreq] = useState<'instant' | 'daily' | 'weekly'>('daily')
   const [savedConfirm, setSavedConfirm] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  // Close price range popover & save-search modal cleanly on Escape / click-outside
+  useEffect(() => {
+    if (!priceOpen && !saveModalOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (priceOpen && !target?.closest('[data-price-popover]')) {
+        setPriceOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPriceOpen(false)
+        setSaveModalOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [priceOpen, saveModalOpen])
 
   const switchMode = (next: ListingMode) => {
     if (next === mode) return
@@ -346,7 +369,7 @@ function SearchContent() {
           })}
 
           {/* Inline Price Range Popover Trigger (replaces bloated full-screen filter drawer) */}
-          <div className="relative">
+          <div data-price-popover className="relative">
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}

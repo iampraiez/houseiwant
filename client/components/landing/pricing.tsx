@@ -12,18 +12,18 @@ type BillingCycle = 'monthly' | 'yearly'
 type Currency = 'USD' | 'NGN'
 
 const FREE_FEATURES = [
-  'Browse verified property listings',
-  'Publish standard property listings',
-  'Save favorite homes & searches',
-  'Direct messaging with hosts and agents',
+  'Browse verified listings with interactive maps & walkthrough videos',
+  'Publish listings & manage showing availability',
+  'Save favorite homes & share public shortlists',
+  'Private in-app messaging (phone stays hidden)',
 ]
 
 const PLUS_FEATURES = [
   'Everything in Free, plus:',
-  'Unlimited saved searches & instant alerts',
-  'Live offer & rental application tracking',
-  'Reusable rental profile & document exchange',
-  'Neighborhood price history & market insights',
+  'Unlimited saved searches, collections & side-by-side comparison',
+  'Versioned offers, rental applications & direct off-platform tracking',
+  'Document Centre with optional e-signature status',
+  'Priority instant alerts & USD / NGN multi-currency tools',
 ]
 
 const FREE_PRICE: Record<Currency, string> = {
@@ -175,7 +175,12 @@ export function Pricing() {
               ))}
             </ul>
 
-            <LiquidMetalButton href="/signup" variant="dark" fullWidth className="mt-10">
+            <LiquidMetalButton
+              href={`/signup?plan=free&currency=${currency}`}
+              variant="dark"
+              fullWidth
+              className="mt-10"
+            >
               Get Started Free
             </LiquidMetalButton>
           </article>
@@ -271,7 +276,12 @@ export function Pricing() {
               ))}
             </ul>
 
-            <LiquidMetalButton href="/signup" variant="accent" fullWidth className="mt-10">
+            <LiquidMetalButton
+              href={`/signup?plan=plus&billing=${billing}&currency=${currency}`}
+              variant="accent"
+              fullWidth
+              className="mt-10"
+            >
               Start Your Journey
             </LiquidMetalButton>
           </article>

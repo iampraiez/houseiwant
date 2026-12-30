@@ -1,6 +1,10 @@
 /**
  * Single HTTP client for HOUSEIWANT frontend requests.
  *
+ * Includes:
+ * - In-flight GET request deduplication (prevents duplicate concurrent fetches)
+ * - Lightweight TTL response cache for GET requests (auto-invalidated on mutations)
+ *
  * During frontend development, MSW intercepts `/api/*` requests transparently.
  * When the real backend is ready, set:
  *   NEXT_PUBLIC_API_BASE_URL=https://api.houseiwant.com
@@ -18,27 +22,74 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  })
+export interface ApiFetchOptions extends RequestInit {
+  /** Optional TTL in ms to cache successful GET responses in memory. */
+  cacheTtlMs?: number
+}
 
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`
-    try {
-      const data = (await res.json()) as { error?: string; message?: string }
-      message = data.error ?? data.message ?? message
-    } catch {
-      // Ignore non-JSON error body
+const inflightGets = new Map<string, Promise<unknown>>()
+const responseCache = new Map<string, { expiresAt: number; data: unknown }>()
+
+export function clearApiCache() {
+  responseCache.clear()
+}
+
+export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise<T> {
+  const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const cacheTtlMs = init?.cacheTtlMs ?? (method === 'GET' ? 10_000 : 0)
+
+  if (method === 'GET') {
+    const cached = responseCache.get(url)
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T
     }
-    throw new ApiError(message, res.status)
+    const existing = inflightGets.get(url)
+    if (existing) {
+      return existing as Promise<T>
+    }
+  } else {
+    // Any mutating call invalidates cached GET snapshots so fresh state is read next time
+    responseCache.clear()
   }
 
-  if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  const run = (async () => {
+    const res = await fetch(url, {
+      ...init,
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    })
+
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`
+      try {
+        const data = (await res.json()) as { error?: string; message?: string }
+        message = data.error ?? data.message ?? message
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new ApiError(message, res.status)
+    }
+
+    if (res.status === 204) return undefined as T
+    const data = (await res.json()) as T
+    if (method === 'GET' && cacheTtlMs > 0) {
+      responseCache.set(url, { expiresAt: Date.now() + cacheTtlMs, data })
+    }
+    return data
+  })()
+
+  if (method === 'GET') {
+    inflightGets.set(url, run)
+    try {
+      return await run
+    } finally {
+      inflightGets.delete(url)
+    }
+  }
+
+  return run
 }

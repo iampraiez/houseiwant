@@ -24,6 +24,13 @@ function VerifyEmailForm() {
   const { user, updateUser } = useHouseIWant()
 
   const email = searchParams.get('email') || user.email || 'you@example.com'
+  const plan = searchParams.get('plan')
+  const billing = searchParams.get('billing') || 'yearly'
+  const currency = searchParams.get('currency') || 'USD'
+  const nextRoute =
+    plan === 'plus'
+      ? `/checkout?billing=${encodeURIComponent(billing)}&currency=${encodeURIComponent(currency)}`
+      : '/onboarding'
 
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(''))
   const [status, setStatus] = useState<VerifyStatus>('idle')
@@ -56,7 +63,7 @@ function VerifyEmailForm() {
       updateUser({ verifications: { ...user.verifications, email: true } })
       setStatus('verified')
       haptic.success()
-      window.setTimeout(() => router.push('/onboarding'), 950)
+      window.setTimeout(() => router.push(nextRoute), 950)
     } catch (err) {
       haptic.error()
       setShakeKey((k) => k + 1)
@@ -72,7 +79,8 @@ function VerifyEmailForm() {
           updateUser({ verifications: { ...user.verifications, email: true } })
           setStatus('verified')
           haptic.success()
-          window.setTimeout(() => router.push('/onboarding'), 950)
+          window.setTimeout(() => router.push(nextRoute), 950)
+          return
         } else if (code === '000000') {
           setStatus('expired')
           setErrorMsg('This verification code has expired. Request a new code below.')
@@ -81,11 +89,27 @@ function VerifyEmailForm() {
           setErrorMsg('That code does not match. Check your email and try again.')
         }
       }
+      // Clear wrong/expired digits after shake so box 1 is empty and ready for fresh entry
+      window.setTimeout(() => {
+        setDigits(Array(CODE_LENGTH).fill(''))
+        inputRefs.current[0]?.focus()
+      }, 340)
     }
   }
 
   const handleDigitChange = (idx: number, raw: string) => {
     const clean = raw.replace(/\D/g, '').slice(-1)
+    // If previous attempt failed/expired and user starts typing a new digit, clear old code cleanly
+    if ((status === 'invalid' || status === 'expired') && clean) {
+      const fresh = Array(CODE_LENGTH).fill('')
+      fresh[0] = clean
+      setDigits(fresh)
+      setStatus('idle')
+      setErrorMsg('')
+      haptic.tap()
+      inputRefs.current[1]?.focus()
+      return
+    }
     const next = [...digits]
     next[idx] = clean
     setDigits(next)
@@ -181,25 +205,31 @@ function VerifyEmailForm() {
               {status === 'verified' ? (
                 <motion.div
                   key="verified"
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="py-6 text-center"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="py-8"
                 >
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#62B2FE]/35 bg-[#EAF4FF] text-[#1f74d1]">
+                  <div className="flex items-center gap-3 text-[#1f74d1]">
                     <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                       <motion.path
                         d="M20 6 9 17l-5-5"
                         initial={{ pathLength: 0 }}
                         animate={{ pathLength: 1 }}
-                        transition={{ duration: 0.45 }}
+                        transition={{ duration: 0.4 }}
                       />
                     </svg>
+                    <span className="text-xs font-medium uppercase tracking-[0.16em]">
+                      Confirmed
+                    </span>
                   </div>
-                  <h1 className="mt-5 text-2xl font-medium tracking-[-0.03em] text-foreground">
-                    Email verified
+                  <h1 className="mt-3 font-serif text-4xl font-normal italic tracking-tight text-foreground">
+                    Email verified.
                   </h1>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Taking you to your quick setup...
+                    {plan === 'plus'
+                      ? 'Taking you to complete your Plus plan...'
+                      : 'Taking you to your quick setup...'}
                   </p>
                 </motion.div>
               ) : (
@@ -254,15 +284,15 @@ function VerifyEmailForm() {
                       ))}
                     </motion.div>
 
-                    {/* Distinct inline state messages */}
+                    {/* Clean frameless inline state message */}
                     {errorMsg && (
                       <p
                         role="alert"
                         className={cn(
-                          'mt-4 rounded-xl px-3.5 py-2.5 text-xs',
+                          'mt-4 border-l-2 pl-3 text-xs leading-relaxed',
                           status === 'expired'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-red-50 text-red-700',
+                            ? 'border-amber-400 text-amber-800'
+                            : 'border-[#e15c76] text-[#d9435f]',
                         )}
                       >
                         {errorMsg}

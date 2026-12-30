@@ -1,8 +1,24 @@
+'use client'
+
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { motion } from 'motion/react'
 import { Logo } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { haptic } from '@/lib/haptics'
 
 export default function NotFound() {
+  const router = useRouter()
+
+  const handleGoBack = () => {
+    haptic.tap()
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back()
+    } else {
+      router.push('/')
+    }
+  }
+
   return (
     <div className="relative flex min-h-dvh flex-col justify-between px-5 py-8 sm:px-8">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between">
@@ -30,12 +46,21 @@ export default function NotFound() {
           The page or listing you’re looking for may have moved, expired, or never been listed.
         </p>
 
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-5">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+          <motion.button
+            type="button"
+            whileHover={{ y: -1, scale: 1.01 }}
+            whileTap={{ scale: 0.96 }}
+            onClick={handleGoBack}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-sm font-medium text-foreground ring-1 ring-black/[0.09] transition-colors hover:border-[#62B2FE]/60 hover:bg-[#EAF4FF]/50 hover:text-[#1f74d1]"
+          >
+            ← Go back
+          </motion.button>
           <LiquidMetalButton href="/dashboard" variant="accent" size="sm">
-            Go to Dashboard
+            Dashboard
           </LiquidMetalButton>
           <Link href="/" className="link-fill text-sm font-medium">
-            Back to home
+            Home
           </Link>
         </div>
       </main>

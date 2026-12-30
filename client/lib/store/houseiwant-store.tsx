@@ -80,7 +80,9 @@ interface StoreContextValue extends StoreState {
   updateTransactionStatus: (transactionId: string, status: TransactionStatus, note: string) => void
   addDocument: (doc: Omit<DocumentItem, 'id' | 'uploadedAt' | 'version'>) => void
   requestESignature: (docId: string) => void
+  deleteDocument: (docId: string) => void
   createListing: (listing: Omit<Listing, 'id' | 'metrics' | 'isOwnListing'>) => string
+  updateListing: (listingId: string, patch: Partial<Listing>) => void
   updateListingStatus: (listingId: string, status: ListingStatus) => void
   markNotificationRead: (id: string) => void
   markAllNotificationsRead: () => void
@@ -464,7 +466,7 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
           body: actorAction,
           timestamp: 'Just now',
           read: false,
-          href: `/offer/${id}`,
+          href: `/activity?highlight=${id}`,
         }
         return {
           ...prev,
@@ -472,6 +474,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
           notifications: [notification, ...prev.notifications],
         }
       })
+      void apiFetch('/api/transactions', {
+        method: 'POST',
+        body: JSON.stringify({ item, actorAction }),
+      }).catch(() => {})
       return id
     },
     [],
@@ -506,6 +512,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
           }
         }),
       }))
+      void apiFetch(`/api/transactions/${transactionId}/counter`, {
+        method: 'POST',
+        body: JSON.stringify(version),
+      }).catch(() => {})
     },
     [],
   )
@@ -534,6 +544,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
           }
         }),
       }))
+      void apiFetch(`/api/transactions/${transactionId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, note }),
+      }).catch(() => {})
     },
     [],
   )
@@ -546,6 +560,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         ...prev.documents,
       ],
     }))
+    void apiFetch('/api/documents', {
+      method: 'POST',
+      body: JSON.stringify(doc),
+    }).catch(() => {})
   }, [])
 
   const requestESignature = useCallback((docId: string) => {
@@ -555,6 +573,15 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         d.id === docId ? { ...d, eSignStatus: 'sent' } : d,
       ),
     }))
+    void apiFetch(`/api/documents/${docId}/esign`, { method: 'POST' }).catch(() => {})
+  }, [])
+
+  const deleteDocument = useCallback((docId: string) => {
+    setState((prev) => ({
+      ...prev,
+      documents: prev.documents.filter((d) => d.id !== docId),
+    }))
+    void apiFetch(`/api/documents/${docId}`, { method: 'DELETE' }).catch(() => {})
   }, [])
 
   const createListing = useCallback((listing: Omit<Listing, 'id' | 'metrics' | 'isOwnListing'>) => {
@@ -586,7 +613,18 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         moderationQueue: modItem ? [modItem, ...prev.moderationQueue] : prev.moderationQueue,
       }
     })
+    void apiFetch('/api/listings', {
+      method: 'POST',
+      body: JSON.stringify(listing),
+    }).catch(() => {})
     return id
+  }, [])
+
+  const updateListing = useCallback((listingId: string, patch: Partial<Listing>) => {
+    setState((prev) => ({
+      ...prev,
+      listings: prev.listings.map((l) => (l.id === listingId ? { ...l, ...patch } : l)),
+    }))
   }, [])
 
   const updateListingStatus = useCallback((listingId: string, status: ListingStatus) => {
@@ -594,6 +632,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       ...prev,
       listings: prev.listings.map((l) => (l.id === listingId ? { ...l, status } : l)),
     }))
+    void apiFetch(`/api/listings/${listingId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }).catch(() => {})
   }, [])
 
   const markNotificationRead = useCallback((id: string) => {
@@ -608,6 +650,7 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
     }))
+    void apiFetch('/api/notifications/read-all', { method: 'POST' }).catch(() => {})
   }, [])
 
   const flagContent = useCallback(
@@ -692,7 +735,9 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       updateTransactionStatus,
       addDocument,
       requestESignature,
+      deleteDocument,
       createListing,
+      updateListing,
       updateListingStatus,
       markNotificationRead,
       markAllNotificationsRead,
@@ -721,7 +766,9 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       updateTransactionStatus,
       addDocument,
       requestESignature,
+      deleteDocument,
       createListing,
+      updateListing,
       updateListingStatus,
       markNotificationRead,
       markAllNotificationsRead,

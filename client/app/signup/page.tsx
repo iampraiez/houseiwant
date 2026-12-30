@@ -1,13 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import heroHome from '@/public/images/hero-home-day.png'
 import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { apiFetch } from '@/lib/api/client'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
@@ -39,9 +40,14 @@ function EyeIcon({ visible }: { visible: boolean }) {
   )
 }
 
-export default function SignupPage() {
+function SignupFormContent() {
   const router = useRouter()
-  const { updateUser } = useHouseIWant()
+  const searchParams = useSearchParams()
+  const { user, updateUser } = useHouseIWant()
+
+  const plan = searchParams.get('plan')
+  const billing = searchParams.get('billing') || 'yearly'
+  const currency = searchParams.get('currency') === 'NGN' ? 'NGN' : 'USD'
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -68,6 +74,7 @@ export default function SignupPage() {
       email: cleanEmail,
       persona: intent,
       hasCompletedOnboarding: false,
+      verifications: { ...user.verifications, email: false },
     }
     try {
       await apiFetch('/api/auth/signup', {
@@ -77,9 +84,15 @@ export default function SignupPage() {
     } catch {
       // Keep demo flow smooth if service workers are unavailable on non-HTTPS LAN IP
     } finally {
-      updateUser(payload)
+      updateUser({ ...payload, currency })
       setSubmitting(false)
-      router.push(`/verify-email?email=${encodeURIComponent(cleanEmail)}`)
+      const nextParams = new URLSearchParams({ email: cleanEmail })
+      if (plan === 'plus') {
+        nextParams.set('plan', 'plus')
+        nextParams.set('billing', billing)
+        nextParams.set('currency', currency)
+      }
+      router.push(`/verify-email?${nextParams.toString()}`)
     }
   }
 
@@ -284,5 +297,19 @@ export default function SignupPage() {
         </aside>
       </div>
     </div>
+  )
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
+          <PageSkeleton variant="split" />
+        </div>
+      }
+    >
+      <SignupFormContent />
+    </Suspense>
   )
 }

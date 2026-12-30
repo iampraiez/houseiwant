@@ -214,9 +214,19 @@ export interface UserProfile {
   email: string
   phone: string
   location: string
+  avatarUrl?: string
   persona: PersonaRole
+  /** Server-issued admin privilege flag — never self-assignable from the UI. */
+  isAdmin?: boolean
   currency?: 'USD' | 'NGN'
   hasCompletedOnboarding?: boolean
+  subscription?: {
+    plan: 'free' | 'plus'
+    billing?: 'monthly' | 'yearly'
+    status: 'active'
+    renewsAt?: string
+    cancelAtPeriodEnd?: boolean
+  }
   verifications: {
     email: boolean
     phone: boolean

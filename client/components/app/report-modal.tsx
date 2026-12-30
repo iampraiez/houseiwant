@@ -1,8 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { haptic } from '@/lib/haptics'
 import type { ModerationItem } from '@/lib/data/types'
 
 interface ReportModalProps {
@@ -33,8 +34,30 @@ export function ReportModal({
   const [details, setDetails] = useState('')
   const [submitted, setSubmitted] = useState(false)
 
+  const closeAndReset = () => {
+    setSubmitted(false)
+    setDetails('')
+    setReason(REASONS[0])
+    onClose()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSubmitted(false)
+        setDetails('')
+        setReason(REASONS[0])
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    haptic.success()
     flagContent(
       targetType,
       targetId,
@@ -42,13 +65,6 @@ export function ReportModal({
       details.trim() ? `${reason} — ${details.trim()}` : reason,
     )
     setSubmitted(true)
-  }
-
-  const closeAndReset = () => {
-    setSubmitted(false)
-    setDetails('')
-    setReason(REASONS[0])
-    onClose()
   }
 
   return (

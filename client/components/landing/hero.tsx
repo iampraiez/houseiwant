@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import Image from 'next/image'
+import { useRouter } from 'next/navigation'
 import {
   motion,
   useMotionTemplate,
@@ -102,7 +103,9 @@ function SaveHomeButton() {
 }
 
 export function Hero() {
+  const router = useRouter()
   const [mode, setMode] = useState<Mode>('buy')
+  const [locationQuery, setLocationQuery] = useState('')
   const reduceMotion = useReducedMotion()
 
   // Gentle parallax + glare on the hero photo (mouse only).
@@ -167,8 +170,8 @@ export function Hero() {
             transition={{ duration: 0.9, delay: 0.12, ease }}
             className="mx-auto mt-6 max-w-xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg"
           >
-            Verified listings, virtual tours, and offer tracking from your first search to move-in.
-            No noise, no pressure.
+            Verified listings, walkthrough videos, private messaging, and offer tracking from your
+            first search to move-in. No noise, no pressure.
           </motion.p>
 
           <motion.div
@@ -177,17 +180,16 @@ export function Hero() {
             transition={{ duration: 0.9, delay: 0.18, ease }}
             className="mt-9 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center"
           >
-            <LiquidMetalButton href="#features" variant="accent" fullWidth className="sm:w-auto">
+            <LiquidMetalButton href="/search" variant="accent" fullWidth className="sm:w-auto">
               Start Searching
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
             </LiquidMetalButton>
             <LiquidMetalButton
-              href="#sell"
+              href="/my-listings/new"
               fullWidth
               className="sm:w-auto"
-              onClick={() => setMode('sell')}
             >
               List your property
             </LiquidMetalButton>
@@ -274,7 +276,17 @@ export function Hero() {
 
                 <form
                   role="search"
-                  onSubmit={(e) => e.preventDefault()}
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (mode === 'sell') {
+                      router.push('/my-listings/new')
+                    } else {
+                      const q = locationQuery.trim()
+                      router.push(
+                        `/search?mode=${mode}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
+                      )
+                    }
+                  }}
                   className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-center"
                 >
                   {FIELDS[mode].map((field, i) => (
@@ -291,8 +303,10 @@ export function Hero() {
                       </span>
                       <input
                         type="text"
+                        value={i === 0 ? locationQuery : undefined}
+                        onChange={i === 0 ? (e) => setLocationQuery(e.target.value) : undefined}
                         placeholder={field.placeholder}
-                        className="mt-0.5 w-full truncate bg-transparent text-sm text-foreground placeholder:text-foreground/60 focus:outline-none"
+                        className="mt-0.5 w-full truncate bg-transparent text-base text-foreground placeholder:text-foreground/60 focus:outline-none sm:text-sm"
                       />
                     </label>
                   ))}

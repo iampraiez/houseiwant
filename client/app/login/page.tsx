@@ -10,7 +10,7 @@ import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
 import { haptic } from '@/lib/haptics'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, apiFetch } from '@/lib/api/client'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { cn } from '@/lib/utils'
 
@@ -49,26 +49,58 @@ export default function LoginPage() {
     haptic.step()
     setSubmitting(true)
     const cleanEmail = email.trim()
-    let needsOnboarding = user.hasCompletedOnboarding === false
+    const isAdminLogin = cleanEmail.toLowerCase() === 'admin@houseiwant.com'
+    let needsOnboarding = !isAdminLogin && user.hasCompletedOnboarding === false
 
     try {
-      const res = await apiFetch<{ ok: boolean; needsOnboarding?: boolean }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: cleanEmail, password }),
-      })
+      const res = await apiFetch<{ ok: boolean; isAdmin?: boolean; needsOnboarding?: boolean }>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail, password }),
+        },
+      )
       if (typeof res?.needsOnboarding === 'boolean') {
         needsOnboarding = res.needsOnboarding
       }
-    } catch {
-      // Keep demo flow smooth if service workers are unavailable on non-HTTPS LAN IP
+    } catch (err) {
+      // Never swallow real HTTP auth rejections (401/403/400)
+      if (err instanceof ApiError) {
+        haptic.error()
+        setError(err.message)
+        setSubmitting(false)
+        return
+      }
+      // Keep demo flow smooth only when service workers are unavailable on non-HTTPS LAN IP
       const isNewEmail = cleanEmail.toLowerCase() !== user.email.toLowerCase()
-      needsOnboarding = isNewEmail || user.hasCompletedOnboarding === false
-    } finally {
-      updateUser({ email: cleanEmail, hasCompletedOnboarding: !needsOnboarding })
+      needsOnboarding = !isAdminLogin && (isNewEmail || user.hasCompletedOnboarding === false)
+    }
+
+    if (isAdminLogin) {
+      updateUser({
+        name: 'Admin Operator',
+        email: 'admin@houseiwant.com',
+        persona: 'admin',
+        isAdmin: true,
+        hasCompletedOnboarding: true,
+        verifications: { email: true, phone: true, identity: 'verified' },
+      })
       haptic.success()
       setSubmitting(false)
-      router.push(needsOnboarding ? '/onboarding' : '/dashboard')
+      router.push('/admin')
+      return
     }
+
+    updateUser({
+      email: cleanEmail,
+      name: user.isAdmin ? 'Maya Lin' : user.name,
+      persona: user.persona === 'admin' ? 'buyer' : user.persona,
+      isAdmin: false,
+      hasCompletedOnboarding: !needsOnboarding,
+    })
+    haptic.success()
+    setSubmitting(false)
+    router.push(needsOnboarding ? '/onboarding' : '/dashboard')
   }
 
   return (

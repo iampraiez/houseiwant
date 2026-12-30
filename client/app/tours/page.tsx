@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
 import { haptic } from '@/lib/haptics'
+import { sanitizeExternalUrl } from '@/lib/security'
 import type { TourRequest, TourStatus, TourType } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
@@ -108,9 +109,12 @@ export default function ToursPage() {
   const [openFeedbackId, setOpenFeedbackId] = useState<string | null>(null)
   const [cancelTourId, setCancelTourId] = useState<string | null>(null)
 
-  // New viewing form state
+  // New viewing form state — exclude own listings and non-public listings
   const liveListings = useMemo(
-    () => listings.filter((l) => l.status === 'live' || l.status === 'under_offer'),
+    () =>
+      listings.filter(
+        (l) => !l.isOwnListing && (l.status === 'live' || l.status === 'under_offer'),
+      ),
     [listings],
   )
   const defaultListingId = savedIds[0] ?? liveListings[0]?.id ?? ''
@@ -184,15 +188,17 @@ export default function ToursPage() {
           </p>
         </div>
 
-        <LiquidMetalButton
-          variant="accent"
-          onClick={() => {
-            haptic.tap()
-            setScheduleOpen((v) => !v)
-          }}
-        >
-          {scheduleOpen ? 'Close scheduler' : 'Schedule viewing'}
-        </LiquidMetalButton>
+        <div data-tour="schedule-tour">
+          <LiquidMetalButton
+            variant="accent"
+            onClick={() => {
+              haptic.tap()
+              setScheduleOpen((v) => !v)
+            }}
+          >
+            {scheduleOpen ? 'Close scheduler' : 'Schedule viewing'}
+          </LiquidMetalButton>
+        </div>
       </div>
 
       {/* Inline frameless scheduler panel */}
@@ -450,9 +456,11 @@ export default function ToursPage() {
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      {tour.type === 'virtual' && tour.virtualLink && tour.status !== 'cancelled' && (
+                      {tour.type === 'virtual' &&
+                        sanitizeExternalUrl(tour.virtualLink) &&
+                        tour.status !== 'cancelled' && (
                         <a
-                          href={tour.virtualLink}
+                          href={sanitizeExternalUrl(tour.virtualLink)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="rounded-full bg-[#EAF4FF] px-2.5 py-1 text-[11px] font-medium text-[#1f74d1] hover:bg-[#dceeff]"

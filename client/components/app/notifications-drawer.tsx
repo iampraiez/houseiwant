@@ -20,7 +20,7 @@ const CATEGORY_LABEL = {
 } as const
 
 export function NotificationsDrawer({ open, onClose }: NotificationsDrawerProps) {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useHouseIWant()
+  const { user, notifications, markNotificationRead, markAllNotificationsRead } = useHouseIWant()
 
   useEffect(() => {
     if (!open) return
@@ -29,7 +29,16 @@ export function NotificationsDrawer({ open, onClose }: NotificationsDrawerProps)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  const unreadCount = notifications.filter((n) => !n.read).length
+  // Respect the user's in-app notification channel preferences from /account
+  const visibleNotifications = notifications.filter((n) => {
+    if (n.category === 'price_drop') return user.notifications.priceDrops.inApp
+    if (n.category === 'message') return user.notifications.messages.inApp
+    if (n.category === 'offer') return user.notifications.offers.inApp
+    if (n.category === 'tour') return user.notifications.tours.inApp
+    return true
+  })
+
+  const unreadCount = visibleNotifications.filter((n) => !n.read).length
 
   return (
     <AnimatePresence>
@@ -83,7 +92,7 @@ export function NotificationsDrawer({ open, onClose }: NotificationsDrawerProps)
             </div>
 
             <div className="thin-scroll flex-1 space-y-2 overflow-y-auto p-3">
-              {notifications.length === 0 ? (
+              {visibleNotifications.length === 0 ? (
                 <div className="px-4 py-12 text-center">
                   <p className="text-sm font-medium text-foreground">No notifications yet</p>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -91,7 +100,7 @@ export function NotificationsDrawer({ open, onClose }: NotificationsDrawerProps)
                   </p>
                 </div>
               ) : (
-                notifications.map((n) => (
+                visibleNotifications.map((n) => (
                   <Link
                     key={n.id}
                     href={n.href}

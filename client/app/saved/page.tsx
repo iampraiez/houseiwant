@@ -266,7 +266,7 @@ export default function SavedPage() {
       </div>
 
       {/* Collections filter strip */}
-      <div className="mt-5 flex flex-wrap items-center gap-2">
+      <div data-tour="saved-collections" className="mt-5 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => {
@@ -756,6 +756,11 @@ export default function SavedPage() {
                     {item.status === 'under_offer' && (
                       <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
                         Under offer
+                      </span>
+                    )}
+                    {(item.status === 'sold' || item.status === 'rented' || item.status === 'expired') && (
+                      <span className="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium capitalize text-muted-foreground">
+                        {item.status === 'expired' ? 'Off market' : item.status}
                       </span>
                     )}
                   </div>

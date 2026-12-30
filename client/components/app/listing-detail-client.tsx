@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
 import { haptic } from '@/lib/haptics'
+import { sanitizeExternalUrl } from '@/lib/security'
 import type { TourType } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
@@ -65,6 +66,21 @@ export function ListingDetailClient({ id }: { id: string }) {
   // Message form state
   const [questionText, setQuestionText] = useState('')
   const [msgSubmitting, setMsgSubmitting] = useState(false)
+
+  // Close all listing modals cleanly on Escape
+  useEffect(() => {
+    if (!actionModalOpen && !tourModalOpen && !messageModalOpen && !lightboxOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActionModalOpen(false)
+        setTourModalOpen(false)
+        setMessageModalOpen(false)
+        setLightboxOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [actionModalOpen, tourModalOpen, messageModalOpen, lightboxOpen])
 
   useEffect(() => {
     if (listing) setOfferAmount(listing.price)
@@ -137,11 +153,21 @@ export function ListingDetailClient({ id }: { id: string }) {
     haptic.step()
     setTourSubmitting(true)
     await new Promise((res) => window.setTimeout(res, 320))
+    let tzLabel = 'Local time'
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const offsetMin = -new Date().getTimezoneOffset()
+      const sign = offsetMin >= 0 ? '+' : '-'
+      const hrs = Math.floor(Math.abs(offsetMin) / 60)
+      tzLabel = `${tz.split('/').pop()?.replace(/_/g, ' ') ?? 'Local'} (UTC${sign}${hrs})`
+    } catch {
+      // Fallback to Local time
+    }
     addTourRequest({
       listingId: listing.id,
       date: tourDate,
       timeSlot: tourSlot,
-      timezone: 'PST (UTC-8)',
+      timezone: tzLabel,
       type: tourType,
     })
     setTourSubmitting(false)
@@ -370,10 +396,10 @@ export function ListingDetailClient({ id }: { id: string }) {
             </>
           )}
 
-          {mediaTab === 'video' && listing.videoUrl && (
+          {mediaTab === 'video' && sanitizeExternalUrl(listing.videoUrl, { allowBlob: true }) && (
             <div className="relative flex h-full w-full items-center justify-center bg-[#0c1622]">
               <video
-                src={listing.videoUrl}
+                src={sanitizeExternalUrl(listing.videoUrl, { allowBlob: true })!}
                 poster={listing.images[0].url}
                 controls
                 playsInline
@@ -745,42 +771,83 @@ export function ListingDetailClient({ id }: { id: string }) {
               </div>
             </div>
 
-            <div className="mt-5 space-y-2.5">
-              <LiquidMetalButton
-                variant="accent"
-                fullWidth
-                onClick={() => {
-                  haptic.step()
-                  setActionModalOpen(true)
-                }}
-              >
-                {isRent ? 'Apply to rent' : 'Make an offer'}
-              </LiquidMetalButton>
+            {listing.isOwnListing ? (
+              <div className="mt-5 space-y-2.5">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  This is your listing (
+                  <span className="font-medium capitalize text-foreground">
+                    {listing.status.replace('_', ' ')}
+                  </span>
+                  ). Manage pricing, media, or availability from your seller workspace.
+                </p>
+                <LiquidMetalButton
+                  variant="accent"
+                  fullWidth
+                  href={`/my-listings/new?edit=${encodeURIComponent(listing.id)}`}
+                >
+                  Edit listing
+                </LiquidMetalButton>
+                <Link
+                  href="/my-listings"
+                  onClick={() => haptic.tap()}
+                  className="flex w-full items-center justify-center rounded-full border border-black/[0.09] bg-white py-3 text-sm font-medium text-foreground transition-colors hover:border-[#62B2FE]/60 hover:text-brand-ink"
+                >
+                  Manage in My Listings
+                </Link>
+              </div>
+            ) : listing.status !== 'live' && listing.status !== 'under_offer' ? (
+              <div className="mt-5 space-y-3">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  This property is currently{' '}
+                  <span className="font-medium capitalize text-foreground">
+                    {listing.status.replace('_', ' ')}
+                  </span>{' '}
+                  and is not accepting new inquiries, viewings, or offers.
+                </p>
+                <LiquidMetalButton variant="accent" fullWidth href={`/search?mode=${listing.mode}`}>
+                  Browse available homes
+                </LiquidMetalButton>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                <LiquidMetalButton
+                  variant="accent"
+                  fullWidth
+                  onClick={() => {
+                    haptic.step()
+                    setActionModalOpen(true)
+                  }}
+                >
+                  {isRent ? 'Apply to rent' : 'Make an offer'}
+                </LiquidMetalButton>
 
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => {
-                  haptic.tap()
-                  setTourModalOpen(true)
-                }}
-                className="w-full rounded-full border border-black/[0.09] bg-white py-3 text-sm font-medium text-foreground transition-colors hover:border-[#62B2FE]/60 hover:text-brand-ink"
-              >
-                Request a tour
-              </motion.button>
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => {
+                    haptic.tap()
+                    setTourModalOpen(true)
+                  }}
+                  className="w-full rounded-full border border-black/[0.09] bg-white py-3 text-sm font-medium text-foreground transition-colors hover:border-[#62B2FE]/60 hover:text-brand-ink"
+                >
+                  Request a tour
+                </motion.button>
 
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => {
-                  haptic.tap()
-                  setMessageModalOpen(true)
-                }}
-                className="w-full rounded-full py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                Ask a question (keeps phone private)
-              </motion.button>
-            </div>
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => {
+                    haptic.tap()
+                    setMessageModalOpen(true)
+                  }}
+                  className="w-full rounded-full py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  Ask a question (keeps phone private)
+                </motion.button>
+              </div>
+            )}
 
             <p className="mt-5 border-t border-black/[0.06] pt-4 text-[11px] leading-relaxed text-muted-foreground">
               HOUSEIWANT coordinates tours, messages, offers, and documents. Independent
