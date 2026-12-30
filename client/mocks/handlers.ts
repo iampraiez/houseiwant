@@ -233,6 +233,44 @@ export const handlers = [
     return HttpResponse.json({ ok: true })
   }),
 
+  // Saved collections
+  http.post('/api/collections', async ({ request }) => {
+    await delay(120)
+    const { name } = (await request.json()) as { name: string }
+    const db = readDb()
+    const created = { id: `col-${Date.now()}`, name: name.trim(), listingIds: [] as string[] }
+    db.collections = [...db.collections, created]
+    writeDb(db)
+    return HttpResponse.json(created, { status: 201 })
+  }),
+
+  http.post('/api/collections/:id/toggle', async ({ params, request }) => {
+    await delay(80)
+    const collectionId = String(params.id)
+    const { listingId } = (await request.json()) as { listingId: string }
+    const db = readDb()
+    db.collections = db.collections.map((c) => {
+      if (c.id !== collectionId) return c
+      const has = c.listingIds.includes(listingId)
+      return {
+        ...c,
+        listingIds: has
+          ? c.listingIds.filter((id) => id !== listingId)
+          : [...c.listingIds, listingId],
+      }
+    })
+    writeDb(db)
+    return HttpResponse.json({ ok: true })
+  }),
+
+  http.delete('/api/collections/:id', async ({ params }) => {
+    await delay(100)
+    const db = readDb()
+    db.collections = db.collections.filter((c) => c.id !== String(params.id))
+    writeDb(db)
+    return new HttpResponse(null, { status: 204 })
+  }),
+
   // Saved searches
   http.post('/api/saved-searches', async ({ request }) => {
     await delay(140)
@@ -310,6 +348,9 @@ export const handlers = [
       status: TourStatus
       notes?: string
       rating?: number
+      date?: string
+      timeSlot?: string
+      type?: TourRequest['type']
     }
     const db = readDb()
     db.tours = db.tours.map((t) =>
@@ -317,6 +358,9 @@ export const handlers = [
         ? {
             ...t,
             status: body.status,
+            date: body.date ?? t.date,
+            timeSlot: body.timeSlot ?? t.timeSlot,
+            type: body.type ?? t.type,
             postViewingNotes: body.notes ?? t.postViewingNotes,
             postViewingRating: body.rating ?? t.postViewingRating,
           }

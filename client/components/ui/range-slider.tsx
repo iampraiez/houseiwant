@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/utils'
 
@@ -17,8 +17,9 @@ interface RangeSliderProps {
 }
 
 /**
- * Clean, custom pointer- and keyboard-accessible single-thumb slider
- * styled to match the HOUSEIWANT sky-blue aesthetic with tactile haptics.
+ * Refined, frameless single-thumb slider (Apple / Linear aesthetic):
+ * hairline 4px track, crisp 18px physical white thumb, floating drag tooltip,
+ * full pointer & keyboard accessibility, and tactile haptic detents.
  */
 export function RangeSlider({
   min,
@@ -27,11 +28,12 @@ export function RangeSlider({
   value,
   onChange,
   formatValue,
-  label = 'Custom budget',
+  label = 'Range',
   className,
 }: RangeSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState(false)
+  const [hovered, setHovered] = useState(false)
   const lastSnappedRef = useRef(value)
 
   const clampAndSnap = useCallback(
@@ -91,19 +93,23 @@ export function RangeSlider({
   }
 
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0
+  const formatted = formatValue(value)
 
   return (
-    <div className={cn('rounded-2xl border border-[#62B2FE]/40 bg-white p-5 shadow-[0_14px_34px_-24px_rgba(31,116,209,0.3)]', className)}>
+    <div className={cn('w-full py-1', className)}>
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-          {label}
-        </span>
-        <span className="text-xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-          {formatValue(value)}
+        <span className="text-xs font-medium text-muted-foreground">{label}</span>
+        <span
+          className={cn(
+            'text-sm font-semibold tracking-[-0.015em] tabular-nums transition-colors duration-200',
+            dragging ? 'text-[#1f74d1]' : 'text-foreground',
+          )}
+        >
+          {formatted}
         </span>
       </div>
 
-      {/* Interactive track */}
+      {/* Interactive hairline track */}
       <div
         ref={trackRef}
         role="slider"
@@ -112,37 +118,57 @@ export function RangeSlider({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        aria-valuetext={formatValue(value)}
+        aria-valuetext={formatted}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
         onKeyDown={onKeyDown}
-        className="relative mt-5 flex h-8 cursor-pointer touch-none select-none items-center focus-visible:outline-none"
+        className="group relative mt-3.5 flex h-7 cursor-pointer touch-none select-none items-center focus-visible:outline-none"
       >
-        {/* Recessed track */}
-        <div className="relative h-2 w-full overflow-hidden rounded-full bg-foreground/[0.07] shadow-[inset_0_1px_2px_rgba(12,13,15,0.08)]">
+        {/* Hairline 4px track */}
+        <div className="relative h-[4px] w-full overflow-hidden rounded-full bg-black/[0.08]">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[#7dd3fc] via-[#62B2FE] to-[#1f74d1]"
+            className="h-full rounded-full bg-[#62B2FE] transition-[background-color] duration-200 group-hover:bg-[#3b95ee]"
             style={{ width: `${pct}%` }}
           />
         </div>
 
-        {/* Tactile thumb */}
-        <motion.div
-          animate={{ scale: dragging ? 1.18 : 1 }}
-          transition={{ type: 'spring', stiffness: 450, damping: 26 }}
+        {/* Crisp physical thumb + floating drag pill */}
+        <div
           style={{ left: `${pct}%` }}
-          className={cn(
-            'pointer-events-none absolute top-1/2 -ml-3 -mt-3 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#62B2FE] bg-white shadow-[0_4px_14px_-2px_rgba(31,116,209,0.5)]',
-            dragging && 'ring-4 ring-[#62B2FE]/20',
-          )}
+          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-[#62B2FE]" />
-        </motion.div>
+          <AnimatePresence>
+            {dragging && (
+              <motion.span
+                initial={{ opacity: 0, y: 4, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.92 }}
+                transition={{ duration: 0.14 }}
+                className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0c0d0f] px-2.5 py-1 text-[11px] font-medium text-white shadow-md tabular-nums"
+              >
+                {formatted}
+              </motion.span>
+            )}
+          </AnimatePresence>
+
+          <motion.span
+            animate={{ scale: dragging ? 1.16 : hovered ? 1.08 : 1 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 30 }}
+            className={cn(
+              'block h-[18px] w-[18px] rounded-full border bg-white transition-shadow duration-200',
+              dragging
+                ? 'border-[#62B2FE] shadow-[0_2px_10px_rgba(31,116,209,0.35),0_0_0_4px_rgba(98,178,254,0.2)]'
+                : 'border-black/[0.16] shadow-[0_1px_4px_rgba(12,13,15,0.22)] group-hover:border-[#62B2FE]',
+            )}
+          />
+        </div>
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[11px] font-medium text-muted-foreground tabular-nums">
+      <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground/75 tabular-nums">
         <span>{formatValue(min)}</span>
         <span>{formatValue(max)}</span>
       </div>

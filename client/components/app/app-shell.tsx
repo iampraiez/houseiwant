@@ -16,6 +16,7 @@ type NavIconKind =
   | 'dashboard'
   | 'search'
   | 'saved'
+  | 'tours'
   | 'activity'
   | 'messages'
   | 'documents'
@@ -67,6 +68,12 @@ function NavIcon({ kind, className }: { kind: NavIconKind; className?: string })
       {kind === 'saved' && (
         <path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.1a4.3 4.3 0 0 1 7.5 2.7C19.5 15.4 12 20 12 20Z" />
       )}
+      {kind === 'tours' && (
+        <>
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path d="M16 3v4M8 3v4M3 10h18" />
+        </>
+      )}
       {kind === 'activity' && (
         <>
           <path d="M3 12h4l3-7 4 14 3-7h4" />
@@ -108,7 +115,7 @@ function NavIcon({ kind, className }: { kind: NavIconKind; className?: string })
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
-  const { user, setPersona, notifications, conversations, moderationQueue } = useHouseIWant()
+  const { user, setPersona, notifications, conversations, tours, moderationQueue } = useHouseIWant()
 
   const [collapsed, setCollapsed] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -118,6 +125,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const unreadNotifications = notifications.filter((n) => !n.read).length
   const unreadMessages = conversations.reduce((sum, c) => sum + c.unreadCount, 0)
+  const upcomingToursCount = tours.filter((t) => t.status === 'requested' || t.status === 'confirmed').length
   const pendingModeration = moderationQueue.filter((m) => m.status === 'pending').length
 
   useEffect(() => {
@@ -140,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
     { label: 'Explore', href: '/search', icon: 'search' },
     { label: 'Saved', href: '/saved', icon: 'saved' },
+    { label: 'Tours', href: '/tours', icon: 'tours', badge: upcomingToursCount || undefined },
     { label: 'Activity', href: '/activity', icon: 'activity' },
     { label: 'Messages', href: '/messages', icon: 'messages', badge: unreadMessages || undefined },
     { label: 'Documents', href: '/documents', icon: 'documents' },

@@ -75,9 +75,9 @@ export function AmbientBackground() {
       <div className="absolute inset-0 opacity-75 [background-image:radial-gradient(rgba(31,116,209,0.16)_1.25px,transparent_1.25px)] [background-size:36px_36px] [mask-image:radial-gradient(ellipse_95%_90%_at_50%_45%,black_45%,transparent_100%)]" />
 
       {/* Soft sky-blue atmospheric washes */}
-      <div className="absolute -left-24 top-[8%] h-[520px] w-[520px] rounded-full bg-[radial-gradient(closest-side,rgba(98,178,254,0.16),transparent)]" />
-      <div className="absolute -right-24 bottom-[4%] h-[560px] w-[560px] rounded-full bg-[radial-gradient(closest-side,rgba(125,211,252,0.15),transparent)]" />
-      <div className="absolute left-1/2 top-[48%] h-[420px] w-[680px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(98,178,254,0.08),transparent)]" />
+      <div className="absolute -left-24 top-[8%] h-[520px] w-[520px] rounded-full bg-[radial-gradient(closest-side,rgba(98,178,254,0.12),transparent)]" />
+      <div className="absolute -right-24 bottom-[4%] h-[560px] w-[560px] rounded-full bg-[radial-gradient(closest-side,rgba(125,211,252,0.11),transparent)]" />
+      <div className="absolute left-1/2 top-[48%] h-[400px] w-[640px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(98,178,254,0.05),transparent)]" />
 
       {/* Gently drifting architectural line motifs */}
       {MOTIFS.map((m, idx) => (

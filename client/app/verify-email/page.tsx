@@ -158,8 +158,8 @@ function VerifyEmailForm() {
   return (
     <div className="relative mx-auto flex min-h-dvh max-w-7xl items-center px-4 py-8 sm:p-6">
       <div className="grid w-full grid-cols-1 gap-5 md:min-h-[680px] md:grid-cols-2 lg:gap-6">
-        {/* Left panel: OTP Verification */}
-        <div className="relative flex flex-col justify-center rounded-[2rem] border border-black/[0.06] bg-white/90 px-6 pb-14 pt-20 shadow-[0_24px_60px_-40px_rgba(16,40,70,0.22)] backdrop-blur-md sm:px-12 sm:py-14">
+        {/* Left panel: Frameless OTP Verification directly on page background */}
+        <div className="relative flex flex-col justify-center px-4 pb-14 pt-20 sm:px-10 sm:py-14">
           <Link
             href="/"
             aria-label="Back to HOUSEIWANT home"

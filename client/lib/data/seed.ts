@@ -76,6 +76,8 @@ export const SEED_LISTINGS: Listing[] = [
     },
     taxAnnual: 7840,
     hoaMonthly: 0,
+    videoUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    videoDuration: '1:45',
     hasVirtualTour: true,
     hasFloorPlan: true,
     host: {
@@ -110,6 +112,8 @@ export const SEED_LISTINGS: Listing[] = [
     ],
     description:
       'Corner timber-and-glass residence with 11-foot ceilings, acoustic glazing, in-unit laundry, and a wide balcony overlooking the park blocks. Reusable HOUSEIWANT rental applications accepted.',
+    videoUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    videoDuration: '1:12',
     amenities: [
       'In-unit laundry',
       'Pet friendly',

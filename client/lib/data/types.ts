@@ -45,6 +45,8 @@ export interface Listing {
   propertyType: PropertyType
   status: ListingStatus
   images: { url: string; alt: string }[]
+  videoUrl?: string
+  videoDuration?: string
   description: string
   amenities: string[]
   /** Percentage coordinates (0-100) for the synchronized interactive map view. */
@@ -128,6 +130,8 @@ export type TransactionStatus =
   | 'under_review'
   | 'countered'
   | 'accepted'
+  | 'off_platform'
+  | 'completed'
   | 'withdrawn'
   | 'declined'
 

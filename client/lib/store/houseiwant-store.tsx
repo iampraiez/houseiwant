@@ -62,12 +62,15 @@ interface StoreContextValue extends StoreState {
   toggleSaveListing: (listingId: string) => void
   updateSavedNote: (listingId: string, note: string) => void
   createCollection: (name: string) => void
+  deleteCollection: (collectionId: string) => void
   toggleListingInCollection: (collectionId: string, listingId: string) => void
   addSavedSearch: (search: Omit<SavedSearch, 'id' | 'createdAt'>) => void
   deleteSavedSearch: (id: string) => void
   addTourRequest: (tour: Omit<TourRequest, 'id' | 'status'>) => void
   updateTourStatus: (id: string, status: TourStatus, notes?: string, rating?: number) => void
+  rescheduleTour: (id: string, date: string, timeSlot: string, type: TourRequest['type']) => void
   sendMessage: (conversationId: string, text: string, attachmentName?: string) => void
+  markConversationRead: (conversationId: string) => void
   startConversation: (listingId: string, initialText: string) => string
   submitTransaction: (
     item: Omit<TransactionItem, 'id' | 'updatedAt' | 'auditLog'>,
@@ -181,6 +184,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       ...prev,
       savedNotes: { ...prev.savedNotes, [listingId]: note },
     }))
+    void apiFetch(`/api/saved/${listingId}/note`, {
+      method: 'PATCH',
+      body: JSON.stringify({ note }),
+    }).catch(() => {})
   }, [])
 
   const createCollection = useCallback((name: string) => {
@@ -193,6 +200,18 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         { id: `col-${Date.now()}`, name: trimmed, listingIds: [] },
       ],
     }))
+    void apiFetch('/api/collections', {
+      method: 'POST',
+      body: JSON.stringify({ name: trimmed }),
+    }).catch(() => {})
+  }, [])
+
+  const deleteCollection = useCallback((collectionId: string) => {
+    setState((prev) => ({
+      ...prev,
+      collections: prev.collections.filter((c) => c.id !== collectionId),
+    }))
+    void apiFetch(`/api/collections/${collectionId}`, { method: 'DELETE' }).catch(() => {})
   }, [])
 
   const toggleListingInCollection = useCallback((collectionId: string, listingId: string) => {
@@ -209,6 +228,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         }
       }),
     }))
+    void apiFetch(`/api/collections/${collectionId}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ listingId }),
+    }).catch(() => {})
   }, [])
 
   const addSavedSearch = useCallback((search: Omit<SavedSearch, 'id' | 'createdAt'>) => {
@@ -219,6 +242,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         ...prev.savedSearches,
       ],
     }))
+    void apiFetch('/api/saved-searches', {
+      method: 'POST',
+      body: JSON.stringify(search),
+    }).catch(() => {})
   }, [])
 
   const deleteSavedSearch = useCallback((id: string) => {
@@ -226,6 +253,7 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       ...prev,
       savedSearches: prev.savedSearches.filter((s) => s.id !== id),
     }))
+    void apiFetch(`/api/saved-searches/${id}`, { method: 'DELETE' }).catch(() => {})
   }, [])
 
   const addTourRequest = useCallback((tour: Omit<TourRequest, 'id' | 'status'>) => {
@@ -243,7 +271,7 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         body: `${tour.type === 'virtual' ? 'Virtual' : 'In-person'} viewing requested for ${tour.date} at ${tour.timeSlot}.`,
         timestamp: 'Just now',
         read: false,
-        href: '/dashboard',
+        href: '/tours',
       }
       return {
         ...prev,
@@ -251,6 +279,10 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
         notifications: [notification, ...prev.notifications],
       }
     })
+    void apiFetch('/api/tours', {
+      method: 'POST',
+      body: JSON.stringify(tour),
+    }).catch(() => {})
   }, [])
 
   const updateTourStatus = useCallback(
@@ -268,6 +300,34 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
             : t,
         ),
       }))
+      void apiFetch(`/api/tours/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, notes, rating }),
+      }).catch(() => {})
+    },
+    [],
+  )
+
+  const rescheduleTour = useCallback(
+    (id: string, date: string, timeSlot: string, type: TourRequest['type']) => {
+      setState((prev) => ({
+        ...prev,
+        tours: prev.tours.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                date,
+                timeSlot,
+                type,
+                status: 'requested',
+              }
+            : t,
+        ),
+      }))
+      void apiFetch(`/api/tours/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'requested', date, timeSlot, type }),
+      }).catch(() => {})
     },
     [],
   )
@@ -299,9 +359,28 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
           }
         }),
       }))
+      void apiFetch(`/api/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ text: trimmed, attachmentName }),
+      }).catch(() => {})
     },
     [],
   )
+
+  const markConversationRead = useCallback((conversationId: string) => {
+    setState((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              unreadCount: 0,
+              messages: c.messages.map((m) => ({ ...m, read: true })),
+            }
+          : c,
+      ),
+    }))
+  }, [])
 
   const startConversation = useCallback((listingId: string, initialText: string) => {
     let createdId = `conv-${Date.now()}`
@@ -598,12 +677,15 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       toggleSaveListing,
       updateSavedNote,
       createCollection,
+      deleteCollection,
       toggleListingInCollection,
       addSavedSearch,
       deleteSavedSearch,
       addTourRequest,
       updateTourStatus,
+      rescheduleTour,
       sendMessage,
+      markConversationRead,
       startConversation,
       submitTransaction,
       addCounterVersion,
@@ -624,12 +706,15 @@ export function HouseIWantProvider({ children }: { children: ReactNode }) {
       toggleSaveListing,
       updateSavedNote,
       createCollection,
+      deleteCollection,
       toggleListingInCollection,
       addSavedSearch,
       deleteSavedSearch,
       addTourRequest,
       updateTourStatus,
+      rescheduleTour,
       sendMessage,
+      markConversationRead,
       startConversation,
       submitTransaction,
       addCounterVersion,

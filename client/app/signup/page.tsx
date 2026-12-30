@@ -86,8 +86,8 @@ export default function SignupPage() {
   return (
     <div className="relative mx-auto flex min-h-dvh max-w-7xl items-center px-4 py-8 sm:p-6">
       <div className="grid w-full grid-cols-1 gap-5 md:min-h-[680px] md:grid-cols-2 lg:gap-6">
-        {/* Left panel: Focused Signup Form */}
-        <div className="relative flex flex-col justify-center rounded-[2rem] border border-black/[0.06] bg-white/90 px-6 pb-14 pt-20 shadow-[0_24px_60px_-40px_rgba(16,40,70,0.22)] backdrop-blur-md sm:px-12 sm:py-14">
+        {/* Left panel: Frameless Signup Form directly on page background */}
+        <div className="relative flex flex-col justify-center px-4 pb-14 pt-20 sm:px-10 sm:py-14">
           <Link
             href="/"
             aria-label="Back to HOUSEIWANT home"
@@ -176,7 +176,7 @@ export default function SignupPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Maya Lin"
-                  className="mt-1.5 w-full rounded-2xl border border-border bg-background/60 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -188,7 +188,7 @@ export default function SignupPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="maya@example.com"
-                  className="mt-1.5 w-full rounded-2xl border border-border bg-background/60 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -203,7 +203,7 @@ export default function SignupPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="At least 6 characters"
                     className={cn(
-                      'w-full rounded-2xl border border-border bg-background/60 px-4 py-3 pr-12 text-foreground placeholder:text-sm placeholder:tracking-normal placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none',
+                      'w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 pr-12 text-foreground placeholder:text-sm placeholder:tracking-normal placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none',
                       showPassword || !password
                         ? 'text-sm tracking-normal'
                         : 'text-[16px] leading-snug tracking-[0.16em]',

@@ -18,6 +18,8 @@ const STATUS_META: Record<TransactionStatus, { label: string; dot: string }> = {
   under_review: { label: 'Under review', dot: 'bg-[#62B2FE]' },
   countered: { label: 'Counter-offer', dot: 'bg-amber-500' },
   accepted: { label: 'Accepted', dot: 'bg-emerald-500' },
+  off_platform: { label: 'Continuing directly', dot: 'bg-[#62B2FE]' },
+  completed: { label: 'Completed', dot: 'bg-emerald-500' },
   withdrawn: { label: 'Withdrawn', dot: 'bg-foreground/30' },
   declined: { label: 'Declined', dot: 'bg-red-500' },
 }
