@@ -141,6 +141,86 @@ function writeDb(db: MockDatabase) {
   }
 }
 
+/** Server-side authorization guards mirrored identically to the production backend contract. */
+function requireAuth(db: MockDatabase) {
+  if (!db.isAuthenticated) {
+    return HttpResponse.json({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, { status: 401 })
+  }
+  return null
+}
+
+function requireAdmin(db: MockDatabase) {
+  const authErr = requireAuth(db)
+  if (authErr) return authErr
+  if (!db.user.isAdmin) {
+    return HttpResponse.json({ error: 'Administrator privileges required.', code: 'FORBIDDEN' }, { status: 403 })
+  }
+  return null
+}
+
+function requireActiveConsumer(db: MockDatabase) {
+  const authErr = requireAuth(db)
+  if (authErr) return authErr
+  if (db.user.isAdmin) {
+    return HttpResponse.json(
+      { error: 'Administrators cannot mutate consumer-owned resources.', code: 'ADMIN_CONSUMER_FORBIDDEN' },
+      { status: 403 },
+    )
+  }
+  if (db.user.accountStatus === 'suspended') {
+    return HttpResponse.json(
+      { error: 'Your account is suspended. Contact support to appeal.', code: 'ACCOUNT_SUSPENDED' },
+      { status: 403 },
+    )
+  }
+  return null
+}
+
+function requireListingOwner(db: MockDatabase, listingId: string) {
+  const target = db.listings.find((l) => l.id === listingId)
+  if (!target) {
+    return HttpResponse.json({ error: 'Listing not found.', code: 'NOT_FOUND' }, { status: 404 })
+  }
+  if (!target.isOwnListing) {
+    return HttpResponse.json(
+      { error: 'Only the verified listing owner may modify this property.', code: 'NOT_OWNER' },
+      { status: 403 },
+    )
+  }
+  return null
+}
+
+function requireVisibleListing(db: MockDatabase, listingId: string, opts?: { forbidOwn?: boolean }) {
+  const target = db.listings.find((l) => l.id === listingId)
+  if (!target) {
+    return HttpResponse.json({ error: 'Listing not found.', code: 'NOT_FOUND' }, { status: 404 })
+  }
+  const isPublic = target.status === 'live' || target.status === 'under_offer'
+  if (!isPublic && !target.isOwnListing) {
+    return HttpResponse.json(
+      { error: 'You do not have access to this listing.', code: 'FORBIDDEN' },
+      { status: 403 },
+    )
+  }
+  if (opts?.forbidOwn && target.isOwnListing) {
+    return HttpResponse.json(
+      { error: 'You cannot perform this action on your own listing.', code: 'OWN_LISTING_FORBIDDEN' },
+      { status: 400 },
+    )
+  }
+  return null
+}
+
+function requireOwnedRecord<T extends { id: string }>(records: T[], id: string, label: string) {
+  if (!records.some((r) => r.id === id)) {
+    return HttpResponse.json(
+      { error: `${label} not found or you do not have permission to access it.`, code: 'NOT_FOUND' },
+      { status: 404 },
+    )
+  }
+  return null
+}
+
 function ensureListingModerationQueued(db: MockDatabase, listing: Listing) {
   const alreadyPending = db.moderationQueue.some(
     (m) => m.targetType === 'listing' && m.targetId === listing.id && m.status === 'pending',
@@ -186,14 +266,48 @@ export const handlers = [
     }
   }),
 
-  // Bootstrap client workspace state (returns 401 when explicitly logged out)
+  // Bootstrap client workspace state (returns 401 when logged out; strips consumer private data for Admins)
   http.get('*/api/bootstrap', async () => {
     await delay(100)
     const db = readDb()
     if (!db.isAuthenticated) {
       return HttpResponse.json({ error: 'Not authenticated', code: 'UNAUTHENTICATED' }, { status: 401 })
     }
-    return HttpResponse.json(db)
+    if (db.user.isAdmin) {
+      return HttpResponse.json({
+        isAuthenticated: true,
+        user: db.user,
+        listings: db.listings,
+        moderationQueue: db.moderationQueue,
+        notifications: db.notifications,
+        savedIds: [],
+        savedNotes: {},
+        collections: [],
+        savedSearches: [],
+        tours: [],
+        conversations: [],
+        transactions: [],
+        documents: [],
+      })
+    }
+    // Consumer bootstrap never leaks private drafts belonging to other users or Admin operational queues
+    return HttpResponse.json({
+      isAuthenticated: true,
+      user: db.user,
+      listings: db.listings.filter(
+        (l) => l.status === 'live' || l.status === 'under_offer' || l.status === 'sold' || l.status === 'rented' || l.isOwnListing,
+      ),
+      savedIds: db.savedIds,
+      savedNotes: db.savedNotes,
+      collections: db.collections,
+      savedSearches: db.savedSearches,
+      tours: db.tours,
+      conversations: db.conversations,
+      transactions: db.transactions,
+      documents: db.documents,
+      notifications: db.notifications,
+      moderationQueue: [],
+    })
   }),
 
   // Scalable indexed & paginated listings search + `?ids=` lookup for public shared shortlists
@@ -209,7 +323,11 @@ export const handlers = [
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
-      const byId = new Map(db.listings.map((l) => [l.id, l]))
+      const byId = new Map(
+        db.listings
+          .filter((l) => l.status === 'live' || l.status === 'under_offer')
+          .map((l) => [l.id, l]),
+      )
       const items = idList
         .map((id) => byId.get(id))
         .filter((l): l is Listing => Boolean(l))
@@ -302,7 +420,7 @@ export const handlers = [
     })
   }),
 
-  // Single listing fetch by ID (supports direct deep links & paginated page 2+ items)
+  // Single listing fetch by ID (enforces draft/pending privacy: only owner or read-only Admin)
   http.get('*/api/listings/:id', async ({ params }) => {
     await delay(55)
     const db = readDb()
@@ -310,10 +428,21 @@ export const handlers = [
     if (!found) {
       return HttpResponse.json({ error: 'Listing not found' }, { status: 404 })
     }
+    const isPublic =
+      found.status === 'live' ||
+      found.status === 'under_offer' ||
+      found.status === 'sold' ||
+      found.status === 'rented'
+    if (!isPublic && (!db.isAuthenticated || (!found.isOwnListing && !db.user.isAdmin))) {
+      return HttpResponse.json(
+        { error: 'This unpublished listing is private.', code: 'FORBIDDEN' },
+        { status: 403 },
+      )
+    }
     return HttpResponse.json(found)
   }),
 
-  // Federated Command-Palette (⌘K) server search
+  // Federated Command-Palette (⌘K) server search (strictly authenticated & role-scoped)
   http.get('*/api/search', async ({ request }) => {
     const started = performance.now()
     await delay(55)
@@ -321,6 +450,8 @@ export const handlers = [
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
     const limit = Math.min(10, Math.max(1, Number(url.searchParams.get('limit') || '5') || 5))
     const db = readDb()
+    const authErr = requireAuth(db)
+    if (authErr) return authErr
 
     if (!q) {
       return HttpResponse.json({ results: [], total: 0, tookMs: 2 })
@@ -342,6 +473,7 @@ export const handlers = [
     }[] = []
 
     if (db.user.isAdmin) {
+      // Strict Admin-only search scope: Moderation queue, Users & Feature Flags (zero consumer routes)
       db.moderationQueue
         .filter((m) => matches(`${m.title} ${m.reason} ${m.submittedBy} ${m.status}`))
         .slice(0, limit)
@@ -352,16 +484,53 @@ export const handlers = [
             label: m.title,
             subtitle: `${m.reason} · ${m.submittedBy}`,
             meta: m.status,
-            href: '/admin',
+            href: '/admin?tab=moderation',
           })
         })
+
+      db.adminUsers
+        .filter((u) => matches(`${u.name} ${u.email} ${u.role} ${u.status}`))
+        .slice(0, limit)
+        .forEach((u) => {
+          results.push({
+            id: `admin-user-${u.id}`,
+            group: 'Users',
+            label: u.name,
+            subtitle: `${u.email} · ${u.role}`,
+            meta: u.status,
+            href: '/admin?tab=users',
+          })
+        })
+
+      db.adminFlags
+        .filter((f) => matches(`${f.label} ${f.desc} ${f.key}`))
+        .slice(0, 3)
+        .forEach((f) => {
+          results.push({
+            id: `admin-flag-${f.key}`,
+            group: 'Feature flags',
+            label: f.label,
+            subtitle: f.desc,
+            meta: f.enabled ? 'On' : 'Off',
+            href: '/admin?tab=config',
+          })
+        })
+
+      return HttpResponse.json({
+        results,
+        total: results.length,
+        tookMs: Math.max(3, Math.round(performance.now() - started)),
+      })
     }
 
+    // Consumer search scope (never leaks unpublished private drafts belonging to other users)
     db.listings
-      .filter((l) =>
-        matches(
-          `${l.title} ${l.address} ${l.neighborhood} ${l.city} ${l.state} ${l.propertyType} ${l.mode} ${l.amenities.join(' ')}`,
-        ),
+      .filter(
+        (l) =>
+          (l.status === 'live' || l.status === 'under_offer' || l.isOwnListing) &&
+          matches(
+            `${l.title} ${l.address} ${l.neighborhood} ${l.city} ${l.state} ${l.propertyType} ${l.mode} ${l.amenities.join(' ')}`,
+          ),
       )
       .slice(0, limit)
       .forEach((l) => {
@@ -539,6 +708,17 @@ export const handlers = [
             verifications: { email: true, phone: false, identity: 'unstarted' },
           }
 
+    // Sync standing from Admin user directory (so suspended accounts receive immediate feedback on login)
+    const managedRecord = db.adminUsers.find((u) => u.email.toLowerCase() === cleanEmail)
+    if (managedRecord?.status === 'suspended') {
+      baseUser.accountStatus = 'suspended'
+      baseUser.suspensionReason =
+        'Your account was suspended by Trust & Safety for policy review. Submit an appeal in the Help Centre to request reinstatement.'
+    } else if (managedRecord?.status === 'active') {
+      baseUser.accountStatus = 'active'
+      baseUser.suspensionReason = undefined
+    }
+
     if (baseUser.mfaEnabled) {
       // Hold session pending 2FA challenge
       db.user = baseUser
@@ -552,6 +732,20 @@ export const handlers = [
 
     db.isAuthenticated = true
     db.user = baseUser
+    // Isolate user-owned data when signing into a different consumer account (never leak Maya Lin's private workspace)
+    if (!isSameConsumer && cleanEmail !== SEED_USER.email.toLowerCase()) {
+      db.savedIds = []
+      db.savedNotes = {}
+      db.collections = []
+      db.savedSearches = []
+      db.tours = []
+      db.conversations = []
+      db.transactions = []
+      db.documents = []
+      db.notifications = []
+      db.supportTickets = []
+      db.listings = db.listings.map((l) => ({ ...l, isOwnListing: false }))
+    }
     writeDb(db)
     return HttpResponse.json({
       ok: true,
@@ -601,6 +795,7 @@ export const handlers = [
       avatarUrl: undefined,
       persona: body.persona && body.persona !== 'admin' ? body.persona : 'buyer',
       isAdmin: false,
+      accountStatus: 'active',
       currency: body.currency ?? 'USD',
       hasCompletedOnboarding: false,
       subscription: { plan: 'free', status: 'active' },
@@ -608,6 +803,18 @@ export const handlers = [
       notifications: structuredClone(SEED_USER.notifications),
       mfaEnabled: false,
     }
+    // Brand-new account starts with zero access to any previous user's private records or owned listings
+    db.savedIds = []
+    db.savedNotes = {}
+    db.collections = []
+    db.savedSearches = []
+    db.tours = []
+    db.conversations = []
+    db.transactions = []
+    db.documents = []
+    db.notifications = []
+    db.supportTickets = []
+    db.listings = db.listings.map((l) => ({ ...l, isOwnListing: false }))
     writeDb(db)
     return HttpResponse.json(
       { ok: true, requiresVerification: true, user: db.user },
@@ -687,6 +894,9 @@ export const handlers = [
   // Phone SMS OTP verification
   http.post('*/api/auth/phone/send-otp', async ({ request }) => {
     await delay(180)
+    const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const { phone } = (await request.json()) as { phone?: string }
     const cleaned = (phone ?? '').trim()
     if (cleaned.replace(/\D/g, '').length < 7) {
@@ -697,6 +907,9 @@ export const handlers = [
 
   http.post('*/api/auth/phone/verify-otp', async ({ request }) => {
     await delay(220)
+    const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const { phone, code } = (await request.json()) as { phone?: string; code?: string }
     const cleanedPhone = (phone ?? '').trim()
     const cleanedCode = (code ?? '').trim()
@@ -706,7 +919,6 @@ export const handlers = [
     if (cleanedCode !== '482916') {
       return HttpResponse.json({ error: 'Incorrect SMS verification code.' }, { status: 400 })
     }
-    const db = readDb()
     db.user = {
       ...db.user,
       phone: cleanedPhone,
@@ -719,6 +931,9 @@ export const handlers = [
   // Layer 2 Identity KYC submission (transitions to 'pending' and queues in Admin Console)
   http.post('*/api/kyc/submit', async ({ request }) => {
     await delay(260)
+    const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const body = (await request.json()) as {
       idType: 'nin' | 'passport' | 'drivers_license'
       idNumber: string
@@ -728,7 +943,6 @@ export const handlers = [
     if (!body.idNumber || body.idNumber.trim().length < 5) {
       return HttpResponse.json({ error: 'Enter a valid government ID number.' }, { status: 400 })
     }
-    const db = readDb()
     const cleanNum = body.idNumber.trim()
     const masked = `•••• ${cleanNum.slice(-4)}`
     const labelMap = {
@@ -769,6 +983,9 @@ export const handlers = [
   // 2FA (TOTP) setup, verification & disable
   http.post('*/api/auth/2fa/setup', async () => {
     await delay(140)
+    const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     return HttpResponse.json({
       secret: DEMO_MFA_SECRET,
       recoveryCodes: DEMO_RECOVERY_CODES,
@@ -777,6 +994,9 @@ export const handlers = [
 
   http.post('*/api/auth/2fa/verify', async ({ request }) => {
     await delay(220)
+    const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     const { code } = (await request.json()) as { code?: string }
     const clean = (code ?? '').trim()
     if (!/^\d{6}$/.test(clean) || clean === '000000') {
@@ -785,7 +1005,6 @@ export const handlers = [
         { status: 400 },
       )
     }
-    const db = readDb()
     db.user = { ...db.user, mfaEnabled: true }
     writeDb(db)
     return HttpResponse.json({ ok: true, user: db.user, recoveryCodes: DEMO_RECOVERY_CODES })
@@ -794,6 +1013,8 @@ export const handlers = [
   http.post('*/api/auth/2fa/disable', async () => {
     await delay(160)
     const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     db.user = { ...db.user, mfaEnabled: false }
     writeDb(db)
     return HttpResponse.json({ ok: true, user: db.user })
@@ -804,10 +1025,14 @@ export const handlers = [
     await delay(100)
     const patch = (await request.json()) as Partial<UserProfile>
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     // Enforce server-side protection on immutable/server-owned fields
     const safePatch: Partial<UserProfile> = { ...patch }
     delete safePatch.email
     delete safePatch.isAdmin
+    delete safePatch.accountStatus
+    delete safePatch.suspensionReason
     if (db.user.verifications.phone && db.user.phone) {
       delete safePatch.phone
     }
@@ -823,6 +1048,8 @@ export const handlers = [
     await delay(140)
     const { avatarUrl } = (await request.json()) as { avatarUrl?: string | null }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     db.user = { ...db.user, avatarUrl: avatarUrl || undefined }
     writeDb(db)
     return HttpResponse.json({ ok: true, avatarUrl: db.user.avatarUrl })
@@ -831,6 +1058,8 @@ export const handlers = [
   http.delete('*/api/user', async () => {
     await delay(200)
     const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     db.isAuthenticated = false
     writeDb(db)
     return new HttpResponse(null, { status: 204 })
@@ -841,6 +1070,10 @@ export const handlers = [
     await delay(70)
     const listingId = String(params.listingId)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const visErr = requireVisibleListing(db, listingId)
+    if (visErr) return visErr
     const exists = db.savedIds.includes(listingId)
     db.savedIds = exists
       ? db.savedIds.filter((id) => id !== listingId)
@@ -854,6 +1087,10 @@ export const handlers = [
     const listingId = String(params.listingId)
     const { note } = (await request.json()) as { note: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const visErr = requireVisibleListing(db, listingId)
+    if (visErr) return visErr
     db.savedNotes[listingId] = note
     writeDb(db)
     return HttpResponse.json({ ok: true })
@@ -864,6 +1101,8 @@ export const handlers = [
     await delay(100)
     const { id, name } = (await request.json()) as { id?: string; name: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const created = { id: id || `col-${Date.now()}`, name: name.trim(), listingIds: [] as string[] }
     db.collections = [...db.collections, created]
     writeDb(db)
@@ -875,6 +1114,12 @@ export const handlers = [
     const collectionId = String(params.id)
     const { listingId } = (await request.json()) as { listingId: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.collections, collectionId, 'Collection')
+    if (ownErr) return ownErr
+    const visErr = requireVisibleListing(db, listingId)
+    if (visErr) return visErr
     db.collections = db.collections.map((c) => {
       if (c.id !== collectionId) return c
       const has = c.listingIds.includes(listingId)
@@ -892,6 +1137,10 @@ export const handlers = [
   http.delete('*/api/collections/:id', async ({ params }) => {
     await delay(90)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.collections, String(params.id), 'Collection')
+    if (ownErr) return ownErr
     db.collections = db.collections.filter((c) => c.id !== String(params.id))
     writeDb(db)
     return new HttpResponse(null, { status: 204 })
@@ -902,6 +1151,8 @@ export const handlers = [
     await delay(110)
     const payload = (await request.json()) as Omit<SavedSearch, 'id' | 'createdAt'> & { id?: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const created: SavedSearch = {
       ...payload,
       id: payload.id || `ss-${Date.now()}`,
@@ -915,16 +1166,22 @@ export const handlers = [
   http.delete('*/api/saved-searches/:id', async ({ params }) => {
     await delay(90)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.savedSearches, String(params.id), 'Saved search')
+    if (ownErr) return ownErr
     db.savedSearches = db.savedSearches.filter((s) => s.id !== String(params.id))
     writeDb(db)
     return new HttpResponse(null, { status: 204 })
   }),
 
-  // Listings CRUD & status
+  // Listings CRUD & status (strict consumer + owner-only guards)
   http.post('*/api/listings', async ({ request }) => {
     await delay(160)
     const payload = (await request.json()) as Omit<Listing, 'id' | 'metrics' | 'isOwnListing'> & { id?: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const created: Listing = {
       ...payload,
       id: payload.id || `listing-${Date.now()}`,
@@ -943,10 +1200,14 @@ export const handlers = [
     await delay(140)
     const patch = (await request.json()) as Partial<Listing>
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownerErr = requireListingOwner(db, String(params.id))
+    if (ownerErr) return ownerErr
     let updatedListing: Listing | undefined
     db.listings = db.listings.map((l) => {
       if (l.id !== String(params.id)) return l
-      updatedListing = { ...l, ...patch }
+      updatedListing = { ...l, ...patch, isOwnListing: true }
       return updatedListing
     })
     if (updatedListing && updatedListing.status === 'pending_review') {
@@ -960,6 +1221,10 @@ export const handlers = [
     await delay(110)
     const { status } = (await request.json()) as { status: ListingStatus }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownerErr = requireListingOwner(db, String(params.id))
+    if (ownerErr) return ownerErr
     let updatedListing: Listing | undefined
     db.listings = db.listings.map((l) => {
       if (l.id !== String(params.id)) return l
@@ -978,6 +1243,10 @@ export const handlers = [
     await delay(130)
     const payload = (await request.json()) as Omit<TourRequest, 'id' | 'status'> & { id?: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const visErr = requireVisibleListing(db, payload.listingId, { forbidOwn: true })
+    if (visErr) return visErr
     const created: TourRequest = {
       ...payload,
       id: payload.id || `tour-${Date.now()}`,
@@ -999,6 +1268,10 @@ export const handlers = [
       type?: TourRequest['type']
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.tours, String(params.id), 'Tour')
+    if (ownErr) return ownErr
     db.tours = db.tours.map((t) =>
       t.id === String(params.id)
         ? {
@@ -1025,6 +1298,10 @@ export const handlers = [
       initialText: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const visErr = requireVisibleListing(db, listingId)
+    if (visErr) return visErr
     const existing = db.conversations.find((c) => c.listingId === listingId)
     if (existing) {
       db.conversations = db.conversations.map((c) =>
@@ -1080,6 +1357,10 @@ export const handlers = [
       attachmentName?: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.conversations, String(params.id), 'Conversation')
+    if (ownErr) return ownErr
     db.conversations = db.conversations.map((c) =>
       c.id === String(params.id)
         ? {
@@ -1108,6 +1389,10 @@ export const handlers = [
   http.post('*/api/conversations/:id/read', async ({ params }) => {
     await delay(60)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.conversations, String(params.id), 'Conversation')
+    if (ownErr) return ownErr
     db.conversations = db.conversations.map((c) =>
       c.id === String(params.id)
         ? {
@@ -1125,6 +1410,10 @@ export const handlers = [
     await delay(60)
     const { muted } = (await request.json()) as { muted: boolean }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.conversations, String(params.id), 'Conversation')
+    if (ownErr) return ownErr
     db.conversations = db.conversations.map((c) =>
       c.id === String(params.id) ? { ...c, muted } : c,
     )
@@ -1132,10 +1421,12 @@ export const handlers = [
     return HttpResponse.json({ ok: true, muted })
   }),
 
-  // Transactions (Offers & Rental Applications)
+  // Transactions (Offers & Rental Applications — strictly authenticated active consumer only)
   http.get('*/api/transactions/:id', async ({ params }) => {
     await delay(55)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const found = db.transactions.find((t) => t.id === String(params.id))
     if (!found) {
       return HttpResponse.json({ error: 'Transaction not found' }, { status: 404 })
@@ -1151,6 +1442,10 @@ export const handlers = [
       actorAction: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const visErr = requireVisibleListing(db, item.listingId, { forbidOwn: true })
+    if (visErr) return visErr
     const created: TransactionItem = {
       ...item,
       id: id || `${item.kind === 'rental_application' ? 'app' : 'offer'}-${Date.now()}`,
@@ -1177,6 +1472,10 @@ export const handlers = [
     }
     const { auditAction, ...version } = body
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.transactions, String(params.id), 'Transaction')
+    if (ownErr) return ownErr
     db.transactions = db.transactions.map((t) => {
       if (t.id !== String(params.id)) return t
       const nextNum = t.versions.length + 1
@@ -1206,6 +1505,10 @@ export const handlers = [
     await delay(120)
     const { status, note } = (await request.json()) as { status: TransactionStatus; note: string }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.transactions, String(params.id), 'Transaction')
+    if (ownErr) return ownErr
     db.transactions = db.transactions.map((t) =>
       t.id === String(params.id)
         ? {
@@ -1237,6 +1540,12 @@ export const handlers = [
       id?: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    if (payload.transactionId) {
+      const txErr = requireOwnedRecord(db.transactions, payload.transactionId, 'Transaction')
+      if (txErr) return txErr
+    }
     const created: DocumentItem = {
       ...payload,
       id: payload.id || `doc-${Date.now()}`,
@@ -1251,6 +1560,10 @@ export const handlers = [
   http.post('*/api/documents/:id/esign', async ({ params }) => {
     await delay(120)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.documents, String(params.id), 'Document')
+    if (ownErr) return ownErr
     db.documents = db.documents.map((d) =>
       d.id === String(params.id) ? { ...d, eSignStatus: 'sent' } : d,
     )
@@ -1262,6 +1575,10 @@ export const handlers = [
     await delay(140)
     const { status } = (await request.json()) as { status: ESignStatus }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.documents, String(params.id), 'Document')
+    if (ownErr) return ownErr
     db.documents = db.documents.map((d) =>
       d.id === String(params.id)
         ? {
@@ -1279,6 +1596,10 @@ export const handlers = [
   http.delete('*/api/documents/:id', async ({ params }) => {
     await delay(100)
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.documents, String(params.id), 'Document')
+    if (ownErr) return ownErr
     db.documents = db.documents.filter((d) => d.id !== String(params.id))
     writeDb(db)
     return new HttpResponse(null, { status: 204 })
@@ -1295,6 +1616,8 @@ export const handlers = [
       reason: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const created: ModerationItem = {
       id: payload.id || `mod-${Date.now()}`,
       targetType: payload.targetType,
@@ -1317,6 +1640,8 @@ export const handlers = [
       feedback?: string
     }
     const db = readDb()
+    const adminErr = requireAdmin(db)
+    if (adminErr) return adminErr
     const modId = String(params.id)
     const target = db.moderationQueue.find((m) => m.id === modId)
     db.moderationQueue = db.moderationQueue.map((m) =>
@@ -1377,6 +1702,8 @@ export const handlers = [
   http.get('*/api/admin/overview', async () => {
     await delay(75)
     const db = readDb()
+    const adminErr = requireAdmin(db)
+    if (adminErr) return adminErr
     return HttpResponse.json({
       users: db.adminUsers,
       flags: db.adminFlags,
@@ -1389,9 +1716,12 @@ export const handlers = [
     const body = (await request.json()) as {
       verified?: boolean
       status?: 'active' | 'suspended'
+      reason?: string
       auditAction: string
     }
     const db = readDb()
+    const adminErr = requireAdmin(db)
+    if (adminErr) return adminErr
     let targetUser: AdminManagedUser | undefined
     db.adminUsers = db.adminUsers.map((u) => {
       if (u.id !== String(params.id)) return u
@@ -1402,13 +1732,24 @@ export const handlers = [
       }
       return targetUser
     })
-    if (targetUser && body.verified !== undefined && targetUser.email.toLowerCase() === db.user.email.toLowerCase()) {
+    if (targetUser && targetUser.email.toLowerCase() === db.user.email.toLowerCase()) {
       db.user = {
         ...db.user,
-        verifications: {
-          ...db.user.verifications,
-          identity: body.verified ? 'verified' : 'unstarted',
-        },
+        verifications:
+          body.verified !== undefined
+            ? {
+                ...db.user.verifications,
+                identity: body.verified ? 'verified' : 'unstarted',
+              }
+            : db.user.verifications,
+        accountStatus: body.status ?? db.user.accountStatus,
+        suspensionReason:
+          body.status === 'suspended'
+            ? body.reason ||
+              'Your account was suspended by Trust & Safety pending review. Contact support to appeal.'
+            : body.status === 'active'
+              ? undefined
+              : db.user.suspensionReason,
       }
     }
     if (targetUser) {
@@ -1431,6 +1772,8 @@ export const handlers = [
     await delay(90)
     const { enabled } = (await request.json()) as { enabled: boolean }
     const db = readDb()
+    const adminErr = requireAdmin(db)
+    if (adminErr) return adminErr
     const key = String(params.key)
     let targetFlag: AdminFeatureFlag | undefined
     db.adminFlags = db.adminFlags.map((f) => {
@@ -1455,6 +1798,9 @@ export const handlers = [
   }),
 
   http.post('*/api/admin/integrations/:id/ping', async ({ params }) => {
+    const db = readDb()
+    const adminErr = requireAdmin(db)
+    if (adminErr) return adminErr
     const latencyMs = Math.floor(65 + Math.random() * 140)
     await delay(latencyMs)
     return HttpResponse.json({
@@ -1469,6 +1815,10 @@ export const handlers = [
   http.patch('*/api/notifications/:id/read', async ({ params }) => {
     await delay(50)
     const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
+    const ownErr = requireOwnedRecord(db.notifications, String(params.id), 'Notification')
+    if (ownErr) return ownErr
     db.notifications = db.notifications.map((n) =>
       n.id === String(params.id) ? { ...n, read: true } : n,
     )
@@ -1479,6 +1829,8 @@ export const handlers = [
   http.post('*/api/notifications/read-all', async () => {
     await delay(70)
     const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     db.notifications = db.notifications.map((n) => ({ ...n, read: true }))
     writeDb(db)
     return HttpResponse.json({ ok: true })
@@ -1494,6 +1846,8 @@ export const handlers = [
       renewsAt?: string
     }
     const db = readDb()
+    const guard = requireActiveConsumer(db)
+    if (guard) return guard
     const nextDate = new Date()
     if (body.plan === 'plus') {
       if ((body.billing ?? 'yearly') === 'yearly') {
@@ -1527,11 +1881,16 @@ export const handlers = [
   http.get('*/api/support/tickets', async () => {
     await delay(65)
     const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     return HttpResponse.json({ tickets: db.supportTickets })
   }),
 
   http.post('*/api/support/tickets', async ({ request }) => {
     await delay(180)
+    const db = readDb()
+    const guard = requireAuth(db)
+    if (guard) return guard
     const body = (await request.json()) as {
       category: string
       subject: string
@@ -1540,7 +1899,6 @@ export const handlers = [
     if (!body.subject?.trim() || !body.message?.trim()) {
       return HttpResponse.json({ error: 'Subject and details are required.' }, { status: 400 })
     }
-    const db = readDb()
     const created: SupportTicket = {
       id: `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
       category: body.category,

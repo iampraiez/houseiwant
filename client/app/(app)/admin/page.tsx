@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
+import { useSearchParams } from 'next/navigation'
 import { motion } from 'motion/react'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleSwitch } from '@/components/ui/toggle-switch'
 import { apiFetch } from '@/lib/api/client'
@@ -122,11 +124,22 @@ const INITIAL_INTEGRATIONS: IntegrationService[] = [
 
 const SPRING = { type: 'spring' as const, stiffness: 460, damping: 28 }
 
-export default function AdminPage() {
+function AdminContent() {
+  const searchParams = useSearchParams()
   const { user, listings, moderationQueue, transactions, moderateItem } = useHouseIWant()
   const currency = user.currency ?? 'USD'
 
-  const [tab, setTab] = useState<AdminTab>('overview')
+  const initialTab = searchParams.get('tab') as AdminTab | null
+  const [tab, setTab] = useState<AdminTab>(
+    initialTab && TABS.some((t) => t.id === initialTab) ? initialTab : 'overview',
+  )
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab') as AdminTab | null
+    if (paramTab && TABS.some((t) => t.id === paramTab)) {
+      setTab(paramTab)
+    }
+  }, [searchParams])
   const [range, setRange] = useState<'7d' | '30d'>('7d')
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const [modFilter, setModFilter] = useState<'pending' | 'all'>('pending')
@@ -1202,5 +1215,13 @@ export default function AdminPage() {
         }}
       />
     </>
+  )
+}
+
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminContent />
+    </Suspense>
   )
 }

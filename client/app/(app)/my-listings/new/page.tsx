@@ -392,17 +392,21 @@ function ListingWizardContent() {
     router.push('/my-listings')
   }
 
-  // Authorization guard: prevent editing listings owned by another user
-  if (editId && existing && !existing.isOwnListing && user.persona !== 'admin') {
+  // Strict ownership guard: ONLY the listing owner may edit their listing (never Admins or other users)
+  if (user.isAdmin || (editId && existing && !existing.isOwnListing)) {
     return (
       <>
         <section className="py-24 text-center">
           <p className="font-serif text-4xl italic text-foreground/85">Cannot edit this listing.</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-            Only the verified owner of this property can modify its details or pricing.
+            {user.isAdmin
+              ? 'Administrators moderate listings in read-only mode and cannot modify user-owned properties.'
+              : 'Only the verified owner of this property can modify its details or pricing.'}
           </p>
           <div className="mt-6 flex justify-center">
-            <LiquidMetalButton href="/my-listings">Back to My Listings</LiquidMetalButton>
+            <LiquidMetalButton href={user.isAdmin ? '/admin' : '/my-listings'}>
+              {user.isAdmin ? 'Back to Admin Console' : 'Back to My Listings'}
+            </LiquidMetalButton>
           </div>
         </section>
       </>

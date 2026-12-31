@@ -231,9 +231,11 @@ The frontend currently communicates exclusively through `apiFetch()` (`client/li
   - Strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` in `client/vercel.json`.
   - `sanitizeExternalUrl()` blocking `javascript:` / `data:` schemes; `safeInternalPath()` preventing open redirects; `sanitizeCsvCell()` preventing Excel DDE formula injection.
   - Strict client MIME validation blocking `image/svg+xml` uploads; `rel="noopener noreferrer"` on all external links.
-- **Backend Enforcement (Mandatory for `server/`)**:
+- **Backend Enforcement (Mandatory for `server/` — Mirrored in MSW)**:
   - Issue **HttpOnly, Secure, SameSite=Lax** session cookies (never store auth JWTs in `localStorage`).
-  - Re-enforce **all** RBAC (`isAdmin`, listing ownership, party-only document & message access, locked identity fields) server-side on every endpoint.
+  - **Strict Role Isolation**: Every `/api/admin/*` route MUST verify server-issued `isAdmin === true` (`403 FORBIDDEN` otherwise). Conversely, Admins MUST be rejected (`403 ADMIN_CONSUMER_FORBIDDEN`) from mutating consumer-owned listings, offers, messages, or documents — Admins inspect listings strictly in read-only moderation mode.
+  - **Anti-IDOR & Ownership Enforcement**: Every `PATCH`/`DELETE` on listings, saved notes, collections, tours, messages, transactions, and documents MUST verify `resource.ownerId === session.userId` (or transaction party membership) at the database query layer — UI guards are never trusted as a security boundary.
+  - **Account Suspension Enforcement**: Suspended users (`accountStatus === 'suspended'`) MUST receive `403 ACCOUNT_SUSPENDED` on all consumer write endpoints and see a dedicated suspension notice with reason + Help Centre appeal flow.
   - Server-side magic-byte file verification + antivirus scanning before storing uploads in private object storage with short-lived signed download URLs.
   - Rate limiting on `/api/auth/*`, `/api/support/tickets`, and `/api/moderation/flag`.
 

@@ -228,6 +228,9 @@ export interface UserProfile {
   persona: PersonaRole
   /** Server-issued admin privilege flag — never self-assignable from the UI. */
   isAdmin?: boolean
+  /** Account standing controlled strictly by Admin / Trust & Safety. */
+  accountStatus?: 'active' | 'suspended'
+  suspensionReason?: string
   currency?: 'USD' | 'NGN'
   hasCompletedOnboarding?: boolean
   subscription?: {

@@ -128,6 +128,31 @@ export function ListingDetailClient({ id }: { id: string }) {
     return <PageSkeleton />
   }
 
+  // Strict privacy & ownership guard on draft/pending listings (only owner or read-only Admin can inspect)
+  const isPrivateDraft =
+    listing &&
+    listing.status !== 'live' &&
+    listing.status !== 'under_offer' &&
+    listing.status !== 'sold' &&
+    listing.status !== 'rented'
+
+  if (listing && isPrivateDraft && !listing.isOwnListing && !user.isAdmin) {
+    return (
+      <div className="py-24 text-center">
+        <p className="font-serif text-5xl italic text-[#62B2FE]/70">Restricted</p>
+        <h1 className="mt-4 text-2xl font-medium text-foreground">This listing is private</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Only the property owner or an authorized moderator can preview unpublished listings.
+        </p>
+        <div className="mt-6">
+          <LiquidMetalButton href="/search" variant="accent" size="sm">
+            Back to Explore
+          </LiquidMetalButton>
+        </div>
+      </div>
+    )
+  }
+
   if (!listing) {
     return (
       <>
@@ -285,11 +310,11 @@ export function ListingDetailClient({ id }: { id: string }) {
       {/* Back breadcrumb & quick utility actions */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link
-          href={`/search?mode=${listing.mode}`}
+          href={user.isAdmin ? '/admin' : `/search?mode=${listing.mode}`}
           onClick={() => haptic.tap()}
           className="link-fill inline-flex items-center gap-1.5 text-xs font-medium"
         >
-          ← Back to {isRent ? 'rentals' : 'homes'}
+          {user.isAdmin ? '← Back to Admin Console' : `← Back to ${isRent ? 'rentals' : 'homes'}`}
         </Link>
 
         <div className="flex items-center gap-2">
@@ -825,7 +850,19 @@ export function ListingDetailClient({ id }: { id: string }) {
               </div>
             </div>
 
-            {listing.isOwnListing ? (
+            {user.isAdmin ? (
+              <div className="mt-5 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1f74d1]">
+                  Read-only moderation preview
+                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Administrators inspect listings in read-only mode. Approve, request changes, or reject from the Moderation Queue — owner data cannot be edited directly.
+                </p>
+                <LiquidMetalButton variant="accent" fullWidth href="/admin?tab=moderation">
+                  Return to Moderation Queue
+                </LiquidMetalButton>
+              </div>
+            ) : listing.isOwnListing ? (
               <div className="mt-5 space-y-2.5">
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   This is your listing (

@@ -129,6 +129,15 @@ function NavIcon({ kind, className }: { kind: NavIconKind; className?: string })
   )
 }
 
+// Strict route allowlist for Platform Administrators (zero consumer workspace bleed)
+const ADMIN_ALLOWED_PREFIXES = ['/admin', '/my-listings/preview', '/help']
+
+function isAdminAllowedPath(pathname: string): boolean {
+  return ADMIN_ALLOWED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -144,7 +153,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     moderationQueue,
   } = useHouseIWant()
 
-  // Strict authentication + email-verification gate + Admin workspace boundary
+  const isAdminRouteBlocked = Boolean(user.isAdmin && !isAdminAllowedPath(pathname || '/'))
+  const isConsumerAdminBlocked = Boolean(
+    !user.isAdmin && (pathname === '/admin' || pathname?.startsWith('/admin/')),
+  )
+  const isSuspendedBlocked = Boolean(
+    !user.isAdmin && user.accountStatus === 'suspended' && pathname !== '/help',
+  )
+
+  // Strict authentication, email verification, and role-based route boundary enforcement
   useEffect(() => {
     if (!hydrated) return
     if (!isAuthenticated) {
@@ -155,10 +172,23 @@ export function AppShell({ children }: { children: ReactNode }) {
       router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
       return
     }
-    if (user.isAdmin && pathname === '/dashboard') {
+    if (isAdminRouteBlocked) {
       router.replace('/admin')
+      return
     }
-  }, [hydrated, isAuthenticated, user.verifications.email, user.email, user.isAdmin, pathname, router])
+    if (isConsumerAdminBlocked) {
+      router.replace('/dashboard')
+    }
+  }, [
+    hydrated,
+    isAuthenticated,
+    user.verifications.email,
+    user.email,
+    isAdminRouteBlocked,
+    isConsumerAdminBlocked,
+    pathname,
+    router,
+  ])
 
   const handleSignOut = async () => {
     haptic.tap()
@@ -664,7 +694,44 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Main Workspace Canvas — comfortable desktop width without excess side whitespace */}
         <main id="app-main" className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-20 pt-7 sm:px-8 sm:pt-9 lg:px-10">
-          {!hydrated || !isAuthenticated || !user.verifications.email ? <PageSkeleton /> : children}
+          {!hydrated ||
+          !isAuthenticated ||
+          !user.verifications.email ||
+          isAdminRouteBlocked ||
+          isConsumerAdminBlocked ? (
+            <PageSkeleton />
+          ) : isSuspendedBlocked ? (
+            <section className="mx-auto max-w-lg py-16 text-center">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#d9435f]">
+                Account suspended
+              </p>
+              <h1 className="mt-2 font-serif text-4xl italic text-foreground">
+                Your workspace is paused.
+              </h1>
+              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                {user.suspensionReason ||
+                  'Your account has been suspended by Trust & Safety pending review. While suspended, publishing listings, messaging, booking tours, and submitting offers are disabled.'}
+              </p>
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/help"
+                  onClick={() => haptic.tap()}
+                  className="rounded-full bg-[#1f74d1] px-5 py-2.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-[#1965ba]"
+                >
+                  Contact Support & Appeal →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="rounded-full bg-red-50/85 px-5 py-2.5 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80"
+                >
+                  Sign out
+                </button>
+              </div>
+            </section>
+          ) : (
+            children
+          )}
         </main>
       </div>
 
