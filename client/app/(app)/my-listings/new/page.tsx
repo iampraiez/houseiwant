@@ -5,13 +5,15 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { PlusInlinePrompt } from '@/components/ui/plus-inline-prompt'
 import { Spinner } from '@/components/ui/spinner'
 import { UnsavedChangesGuard } from '@/components/ui/unsaved-changes-guard'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { countActiveOwnListings, getPlanLimits } from '@/lib/entitlements'
 import { formatListingPrice } from '@/lib/format'
+import { resizeImageToDataUrl } from '@/lib/image-resize'
 import { haptic } from '@/lib/haptics'
 import { sanitizeExternalUrl, validateImageFile, validateVideoFile } from '@/lib/security'
 import type { ListingMode, ListingStatus, PropertyType } from '@/lib/data/types'
@@ -105,9 +107,23 @@ function ListingWizardContent() {
   )
   const [customAmenity, setCustomAmenity] = useState('')
 
-  const [price, setPrice] = useState<number>(existing?.price ?? (mode === 'rent' ? 2400 : 480000))
-  const [serviceDues, setServiceDues] = useState<number>(existing?.hoaMonthly ?? 0)
-  const [depositAmount, setDepositAmount] = useState<number>(existing?.depositAmount ?? 0)
+  const listingCurrency = existing?.currency ?? currency
+  const [displayPrice, setDisplayPrice] = useState<number>(() =>
+    existing
+      ? existing.price
+      : listingCurrency === 'NGN'
+        ? mode === 'rent'
+          ? 2_200_000
+          : 95_000_000
+        : mode === 'rent'
+          ? 2400
+          : 480000,
+  )
+  const [displayServiceDues, setDisplayServiceDues] = useState<number>(() => existing?.hoaMonthly ?? 0)
+  const [displayDeposit, setDisplayDeposit] = useState<number>(() => existing?.depositAmount ?? 0)
+  const price = Math.max(0, Number(displayPrice) || 0)
+  const serviceDues = Math.max(0, Number(displayServiceDues) || 0)
+  const depositAmount = Math.max(0, Number(displayDeposit) || 0)
   const [availableFrom, setAvailableFrom] = useState(existing?.availableFrom ?? '2027-02-01')
   const [recordNote, setRecordNote] = useState(
     existing?.provenance.publicRecordNote ??
@@ -116,11 +132,61 @@ function ListingWizardContent() {
 
   const [isDirty, setIsDirty] = useState(false)
   const [mediaError, setMediaError] = useState<string | null>(null)
+  const [publishPlusBlocked, setPublishPlusBlocked] = useState(false)
   const [submitting, setSubmitting] = useState<'draft' | 'publish' | null>(null)
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null)
 
+  const limits = getPlanLimits(user)
+  const activeOwnCount = useMemo(
+    () => countActiveOwnListings(listings, existing?.id),
+    [listings, existing?.id],
+  )
+
   const photoInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
+
+  // Restore autosaved draft when opening a fresh Create Listing session
+  useEffect(() => {
+    if (existing) return
+    try {
+      const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY)
+      if (!raw) return
+      const saved = JSON.parse(raw) as {
+        title?: string
+        address?: string
+        neighborhood?: string
+        city?: string
+        stateRegion?: string
+        zip?: string
+        mode?: ListingMode
+        propertyType?: PropertyType
+        beds?: number
+        baths?: number
+        sqft?: number
+        description?: string
+        displayPrice?: number
+      }
+      if (saved.title) setTitle(saved.title)
+      if (saved.address) setAddress(saved.address)
+      if (saved.neighborhood) setNeighborhood(saved.neighborhood)
+      if (saved.city) setCity(saved.city)
+      if (saved.stateRegion) setStateRegion(saved.stateRegion)
+      if (saved.zip) setZip(saved.zip)
+      if (saved.mode) setMode(saved.mode)
+      if (saved.propertyType) setPropertyType(saved.propertyType)
+      if (typeof saved.beds === 'number') setBeds(saved.beds)
+      if (typeof saved.baths === 'number') setBaths(saved.baths)
+      if (typeof saved.sqft === 'number') setSqft(saved.sqft)
+      if (saved.description) setDescription(saved.description)
+      if (typeof saved.displayPrice === 'number' && saved.displayPrice > 0) {
+        setDisplayPrice(saved.displayPrice)
+      }
+      setDraftSavedAt('Restored autosaved draft')
+    } catch {
+      // Ignore draft parse errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(existing)])
 
   // Autosave draft locally for new listings
   useEffect(() => {
@@ -129,7 +195,21 @@ function ListingWizardContent() {
       try {
         window.localStorage.setItem(
           DRAFT_STORAGE_KEY,
-          JSON.stringify({ title, address, city, mode, price }),
+          JSON.stringify({
+            title,
+            address,
+            neighborhood,
+            city,
+            stateRegion,
+            zip,
+            mode,
+            propertyType,
+            beds,
+            baths,
+            sqft,
+            description,
+            displayPrice,
+          }),
         )
         setDraftSavedAt('Draft autosaved')
       } catch {
@@ -137,13 +217,29 @@ function ListingWizardContent() {
       }
     }, 800)
     return () => window.clearTimeout(timer)
-  }, [existing, isDirty, title, address, city, mode, price])
+  }, [
+    existing,
+    isDirty,
+    title,
+    address,
+    neighborhood,
+    city,
+    stateRegion,
+    zip,
+    mode,
+    propertyType,
+    beds,
+    baths,
+    sqft,
+    description,
+    displayPrice,
+  ])
 
   const markDirty = () => {
     if (!isDirty) setIsDirty(true)
   }
 
-  const handlePhotoUpload = (files: FileList | null) => {
+  const handlePhotoUpload = async (files: FileList | null) => {
     setMediaError(null)
     if (!files || files.length === 0) return
     const valid: { url: string; alt: string }[] = []
@@ -154,10 +250,18 @@ function ListingWizardContent() {
         setMediaError(err)
         continue
       }
-      valid.push({
-        url: URL.createObjectURL(f),
-        alt: f.name.replace(/\.[^.]+$/, ''),
-      })
+      try {
+        const dataUrl = await resizeImageToDataUrl(f, 1200, 0.82)
+        valid.push({
+          url: dataUrl,
+          alt: f.name.replace(/\.[^.]+$/, ''),
+        })
+      } catch {
+        valid.push({
+          url: URL.createObjectURL(f),
+          alt: f.name.replace(/\.[^.]+$/, ''),
+        })
+      }
     }
     if (valid.length === 0) return
     haptic.tap()
@@ -222,6 +326,7 @@ function ListingWizardContent() {
       state: stateRegion.trim() || '',
       zip: zip.trim() || '',
       mode,
+      currency: listingCurrency,
       price: Math.max(1, Number(price) || 0),
       beds,
       baths,
@@ -273,6 +378,11 @@ function ListingWizardContent() {
       setStep(validationIssues[0].step)
       return
     }
+    if (targetStatus === 'pending_review' && activeOwnCount >= limits.maxActiveListings) {
+      haptic.tap()
+      setPublishPlusBlocked(true)
+      return
+    }
     haptic.step()
     setSubmitting(targetStatus === 'draft' ? 'draft' : 'publish')
     await new Promise((res) => window.setTimeout(res, 260))
@@ -285,7 +395,7 @@ function ListingWizardContent() {
   // Authorization guard: prevent editing listings owned by another user
   if (editId && existing && !existing.isOwnListing && user.persona !== 'admin') {
     return (
-      <AppShell>
+      <>
         <section className="py-24 text-center">
           <p className="font-serif text-4xl italic text-foreground/85">Cannot edit this listing.</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
@@ -295,12 +405,12 @@ function ListingWizardContent() {
             <LiquidMetalButton href="/my-listings">Back to My Listings</LiquidMetalButton>
           </div>
         </section>
-      </AppShell>
+      </>
     )
   }
 
   return (
-    <AppShell>
+    <>
       {/* Top breadcrumb & autosave indicator */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link
@@ -892,35 +1002,37 @@ function ListingWizardContent() {
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div>
                   <label className="text-xs font-medium text-foreground/80">
-                    {mode === 'rent' ? 'Rent amount' : 'Asking price'}
+                    {mode === 'rent'
+                      ? `Rent amount (${currency === 'NGN' ? '₦/year' : '$/month'})`
+                      : `Asking price (${currency === 'NGN' ? '₦ NGN' : '$ USD'})`}
                   </label>
                   <input
                     type="number"
                     min={1}
-                    value={price}
+                    value={displayPrice}
                     onChange={(e) => {
                       markDirty()
-                      setPrice(Number(e.target.value))
+                      setDisplayPrice(Number(e.target.value))
                     }}
                     className="mt-1.5 w-full rounded-xl border border-black/[0.09] bg-white px-4 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] sm:text-sm"
                   />
                   <p className="mt-1 text-xs text-[#1f74d1] tabular-nums">
-                    Displays as: {formatListingPrice(price || 0, mode, currency)}
+                    Displays as: {formatListingPrice(price || 0, mode, currency, listingCurrency)}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-xs font-medium text-foreground/80">
-                    Service charge / estate dues{' '}
+                    Service charge / estate dues ({currency === 'NGN' ? '₦/yr' : '$/mo'}){' '}
                     <span className="font-normal text-muted-foreground">(optional)</span>
                   </label>
                   <input
                     type="number"
                     min={0}
-                    value={serviceDues}
+                    value={displayServiceDues}
                     onChange={(e) => {
                       markDirty()
-                      setServiceDues(Number(e.target.value))
+                      setDisplayServiceDues(Number(e.target.value))
                     }}
                     className="mt-1.5 w-full rounded-xl border border-black/[0.09] bg-white px-4 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] sm:text-sm"
                   />
@@ -930,16 +1042,16 @@ function ListingWizardContent() {
                   <>
                     <div>
                       <label className="text-xs font-medium text-foreground/80">
-                        Caution / security deposit{' '}
+                        Caution / security deposit ({currency}){' '}
                         <span className="font-normal text-muted-foreground">(optional)</span>
                       </label>
                       <input
                         type="number"
                         min={0}
-                        value={depositAmount}
+                        value={displayDeposit}
                         onChange={(e) => {
                           markDirty()
-                          setDepositAmount(Number(e.target.value))
+                          setDisplayDeposit(Number(e.target.value))
                         }}
                         className="mt-1.5 w-full rounded-xl border border-black/[0.09] bg-white px-4 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] sm:text-sm"
                       />
@@ -1063,7 +1175,7 @@ function ListingWizardContent() {
                   </div>
 
                   <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                    {formatListingPrice(price || 0, mode, currency)}
+                    {formatListingPrice(price || 0, mode, currency, listingCurrency)}
                   </p>
 
                   <h2 className="mt-1 text-base font-medium text-foreground">
@@ -1122,10 +1234,10 @@ function ListingWizardContent() {
                   {
                     label: 'Pricing & terms',
                     stepIdx: 3,
-                    value: formatListingPrice(price || 0, mode, currency),
+                    value: formatListingPrice(price || 0, mode, currency, listingCurrency),
                     sub: [
-                      serviceDues > 0 && `Dues: ${formatListingPrice(serviceDues, 'rent', currency)}`,
-                      mode === 'rent' && depositAmount > 0 && `Deposit: ${formatListingPrice(depositAmount, 'buy', currency)}`,
+                      serviceDues > 0 && `Dues: ${formatListingPrice(serviceDues, 'rent', currency, listingCurrency)}`,
+                      mode === 'rent' && depositAmount > 0 && `Deposit: ${formatListingPrice(depositAmount, 'buy', currency, listingCurrency)}`,
                       mode === 'rent' && availableFrom && `Available ${availableFrom}`,
                     ]
                       .filter(Boolean)
@@ -1169,6 +1281,16 @@ function ListingWizardContent() {
         </AnimatePresence>
 
         {/* Bottom Wizard Navigation */}
+        {publishPlusBlocked && (
+          <PlusInlinePrompt
+            className="mt-6"
+            title={`Active listing limit reached (${limits.maxActiveListings} on Free)`}
+            description="You can save this property as a draft for free right now, or upgrade to Plus to publish unlimited active listings with priority placement."
+            currency={currency}
+            onDismiss={() => setPublishPlusBlocked(false)}
+          />
+        )}
+
         <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] pt-6">
           <motion.button
             type="button"
@@ -1236,7 +1358,7 @@ function ListingWizardContent() {
         title="Unsaved listing draft"
         description="Save your progress as a draft before leaving, or discard your changes?"
       />
-    </AppShell>
+    </>
   )
 }
 
@@ -1244,9 +1366,9 @@ export default function NewListingPage() {
   return (
     <Suspense
       fallback={
-        <AppShell>
+        <>
           <PageSkeleton variant="detail" />
-        </AppShell>
+        </>
       }
     >
       <ListingWizardContent />

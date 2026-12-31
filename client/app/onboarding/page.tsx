@@ -199,7 +199,27 @@ function Pill({ selected, onClick, children }: { selected: boolean; onClick: () 
 
 export default function OnboardingPage() {
   const router = useRouter()
-  const { user, updateUser, addSavedSearch } = useHouseIWant()
+  const { hydrated, isAuthenticated, user, updateUser, addSavedSearch } = useHouseIWant()
+
+  // Enforce one-time onboarding & auth/verification gates
+  useEffect(() => {
+    if (!hydrated) return
+    if (!isAuthenticated) {
+      router.replace('/login')
+      return
+    }
+    if (!user.verifications.email) {
+      router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
+      return
+    }
+    if (user.isAdmin) {
+      router.replace('/admin')
+      return
+    }
+    if (user.hasCompletedOnboarding) {
+      router.replace('/dashboard')
+    }
+  }, [hydrated, isAuthenticated, user.verifications.email, user.email, user.isAdmin, user.hasCompletedOnboarding, router])
 
   const isSeller = user.persona === 'seller'
   const isRenter = user.persona === 'renter'
@@ -341,9 +361,11 @@ export default function OnboardingPage() {
     const loc = location.trim() || AREAS_BY_CURRENCY[currency][0]
     updateUser({ location: loc, currency, hasCompletedOnboarding: true })
     if (!isSeller) {
+      const targetMode = isRenter ? 'rent' : 'buy'
       addSavedSearch({
         name: `${loc}${beds ? ` · ${beds}+ bd` : ''}`,
-        mode: isRenter ? 'rent' : 'buy',
+        mode: targetMode,
+        currency,
         query: loc,
         maxPrice: resolvedMaxBudget,
         minBeds: beds ?? undefined,

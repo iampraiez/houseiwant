@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "@/components/ui/logo";
 import { LiquidMetalButton } from "@/components/ui/liquid-metal-button";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import { useHouseIWant } from "@/lib/store/houseiwant-store";
 
 const LINKS = [
   { label: "Buy", href: "#buy" },
@@ -14,8 +17,11 @@ const LINKS = [
 ];
 
 export function Navbar() {
+  const { hydrated, isAuthenticated, user } = useHouseIWant();
   const [open, setOpen] = useState(false);
   const [atTop, setAtTop] = useState(true);
+  const workspaceHref = user.isAdmin ? "/admin" : "/dashboard";
+  const workspaceLabel = user.isAdmin ? "Admin Console" : "Dashboard";
 
   useEffect(() => {
     const syncScroll = () => setAtTop(window.scrollY <= 12);
@@ -70,15 +76,32 @@ export function Navbar() {
           </ul>
 
           <div className="flex items-center gap-3 sm:gap-4">
-            <a
-              href="/login"
-              className="link-fill text-sm font-medium"
-            >
-              Log in
-            </a>
-            <LiquidMetalButton href="/signup" size="sm" className="hidden md:inline-flex">
-              Get Started
-            </LiquidMetalButton>
+            {hydrated && isAuthenticated ? (
+              <Link
+                href={workspaceHref}
+                className="inline-flex items-center gap-2 rounded-full bg-white/90 py-1 pl-1.5 pr-3.5 text-xs font-medium text-foreground shadow-sm ring-1 ring-black/[0.08] transition-colors hover:bg-[#EAF4FF] hover:text-[#1f74d1]"
+              >
+                <UserAvatar
+                  name={user.name}
+                  avatarUrl={user.avatarUrl}
+                  isPlus={!user.isAdmin && user.subscription?.plan === "plus"}
+                  size="sm"
+                />
+                <span>{workspaceLabel} →</span>
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  className="link-fill text-sm font-medium"
+                >
+                  Log in
+                </Link>
+                <LiquidMetalButton href="/signup" size="sm" className="hidden md:inline-flex">
+                  Get Started
+                </LiquidMetalButton>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
@@ -168,12 +191,12 @@ export function Navbar() {
               </ul>
               <div className="mt-4">
                 <LiquidMetalButton
-                  href="/signup"
+                  href={hydrated && isAuthenticated ? workspaceHref : "/signup"}
                   size="sm"
                   fullWidth
                   onClick={() => setOpen(false)}
                 >
-                  Get Started
+                  {hydrated && isAuthenticated ? `Open ${workspaceLabel}` : "Get Started"}
                 </LiquidMetalButton>
               </div>
             </motion.aside>

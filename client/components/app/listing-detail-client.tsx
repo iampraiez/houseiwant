@@ -5,25 +5,31 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ReportModal } from '@/components/app/report-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { RangeSlider } from '@/components/ui/range-slider'
 import { Spinner } from '@/components/ui/spinner'
+import { useApiQuery } from '@/lib/api/use-query'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
-import { formatListingPrice } from '@/lib/format'
+import { baseUsdToDisplay, displayToBaseUsd, formatListingPrice } from '@/lib/format'
+import { getListingHref, getOfferHref, resolveMapBbox } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import { sanitizeExternalUrl } from '@/lib/security'
-import type { TourType } from '@/lib/data/types'
+import type { Listing, TourType } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
+
+const TOUR_TIME_SLOTS = ['09:30 AM', '11:00 AM', '01:30 PM', '03:00 PM', '05:00 PM'] as const
 
 type MediaTab = 'photos' | 'video' | 'floorplan' | 'virtual'
 
 export function ListingDetailClient({ id }: { id: string }) {
   const router = useRouter()
   const {
+    hydrated,
     user,
     listings,
+    tours,
     savedIds,
     toggleSaveListing,
     addTourRequest,
@@ -32,7 +38,15 @@ export function ListingDetailClient({ id }: { id: string }) {
   } = useHouseIWant()
 
   const currency = user.currency ?? 'USD'
-  const listing = listings.find((l) => l.id === id)
+  const storeListing = listings.find((l) => l.id === id)
+  const { data: fetchedListing, isLoading: fetchingListing } = useApiQuery<Listing>(
+    !storeListing && id ? `/api/listings/${encodeURIComponent(id)}` : null,
+    {
+      enabled: Boolean(id && !storeListing),
+      staleTimeMs: 30_000,
+    },
+  )
+  const listing = storeListing ?? fetchedListing
 
   const [photoIdx, setPhotoIdx] = useState(0)
   const [mediaTab, setMediaTab] = useState<MediaTab>('photos')
@@ -53,12 +67,15 @@ export function ListingDetailClient({ id }: { id: string }) {
   // Tour form state
   const [tourType, setTourType] = useState<TourType>('in_person')
   const [tourDate, setTourDate] = useState('2027-01-08')
-  const [tourSlot, setTourSlot] = useState('11:00 AM')
+  const [tourSlot, setTourSlot] = useState<string>('11:00 AM')
+  const [tourConflict, setTourConflict] = useState('')
   const [tourSubmitting, setTourSubmitting] = useState(false)
   const [tourDone, setTourDone] = useState(false)
 
-  // Offer / Application form state
-  const [offerAmount, setOfferAmount] = useState(listing?.price ?? 0)
+  // Offer / Application form state (input stored in active display currency)
+  const [offerDisplayAmount, setOfferDisplayAmount] = useState(
+    listing ? baseUsdToDisplay(listing.price, listing.mode, currency) : 0,
+  )
   const [targetDate, setTargetDate] = useState('2027-02-15')
   const [offerNote, setOfferNote] = useState('')
   const [actionSubmitting, setActionSubmitting] = useState(false)
@@ -83,8 +100,10 @@ export function ListingDetailClient({ id }: { id: string }) {
   }, [actionModalOpen, tourModalOpen, messageModalOpen, lightboxOpen])
 
   useEffect(() => {
-    if (listing) setOfferAmount(listing.price)
-  }, [listing])
+    if (listing) {
+      setOfferDisplayAmount(baseUsdToDisplay(listing.price, listing.mode, currency))
+    }
+  }, [listing, currency])
 
   useEffect(() => {
     if (!lightboxOpen || !listing) return
@@ -105,9 +124,13 @@ export function ListingDetailClient({ id }: { id: string }) {
       .slice(0, 3)
   }, [listings, listing])
 
+  if (!hydrated || (fetchingListing && !listing)) {
+    return <PageSkeleton />
+  }
+
   if (!listing) {
     return (
-      <AppShell>
+      <>
         <div className="py-24 text-center">
           <p className="font-serif text-6xl italic text-[#62B2FE]/60">404</p>
           <h1 className="mt-4 text-2xl font-medium text-foreground">Listing not found</h1>
@@ -120,7 +143,7 @@ export function ListingDetailClient({ id }: { id: string }) {
             </LiquidMetalButton>
           </div>
         </div>
-      </AppShell>
+      </>
     )
   }
 
@@ -150,9 +173,21 @@ export function ListingDetailClient({ id }: { id: string }) {
 
   const handleTourSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setTourConflict('')
+    const hasConflict = tours.some(
+      (t) =>
+        t.status !== 'cancelled' &&
+        t.date === tourDate &&
+        t.timeSlot === tourSlot,
+    )
+    if (hasConflict) {
+      haptic.error()
+      setTourConflict(`You already have a viewing scheduled on ${tourDate} at ${tourSlot}. Pick another slot.`)
+      return
+    }
     haptic.step()
     setTourSubmitting(true)
-    await new Promise((res) => window.setTimeout(res, 320))
+    await new Promise((res) => window.setTimeout(res, 260))
     let tzLabel = 'Local time'
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -169,6 +204,10 @@ export function ListingDetailClient({ id }: { id: string }) {
       timeSlot: tourSlot,
       timezone: tzLabel,
       type: tourType,
+      virtualLink:
+        tourType === 'virtual'
+          ? `https://meet.example.com/${encodeURIComponent(listing.id)}`
+          : undefined,
     })
     setTourSubmitting(false)
     setTourDone(true)
@@ -183,7 +222,11 @@ export function ListingDetailClient({ id }: { id: string }) {
     e.preventDefault()
     haptic.step()
     setActionSubmitting(true)
-    await new Promise((res) => window.setTimeout(res, 360))
+    await new Promise((res) => window.setTimeout(res, 300))
+    const offerBaseUsd = isRent
+      ? listing.price
+      : displayToBaseUsd(offerDisplayAmount, 'buy', currency)
+    const formattedOffer = formatListingPrice(offerBaseUsd, 'buy', currency)
     const txId = submitTransaction(
       {
         kind: isRent ? 'rental_application' : 'offer',
@@ -192,7 +235,7 @@ export function ListingDetailClient({ id }: { id: string }) {
         status: 'submitted',
         nextAction: isRent
           ? 'Reusable rental application sent. Awaiting landlord review.'
-          : `Offer v1 (${formatListingPrice(offerAmount, 'buy', currency)}) sent. Awaiting seller response.`,
+          : `Offer v1 (${formattedOffer}) sent. Awaiting seller response.`,
         externalBoundaryNote:
           'HOUSEIWANT coordinates offer terms, versions, and documents. Independent inspections, title search, mortgage underwriting, and legal closing are completed offline with licensed professionals.',
         versions: [
@@ -200,8 +243,10 @@ export function ListingDetailClient({ id }: { id: string }) {
             version: 1,
             createdAt: 'Just now',
             createdBy: user.name,
-            amount: isRent ? listing.price : offerAmount,
-            deposit: isRent ? listing.depositAmount ?? listing.price : Math.round(offerAmount * 0.02),
+            amount: offerBaseUsd,
+            deposit: isRent
+              ? listing.depositAmount ?? listing.price
+              : Math.round(offerBaseUsd * 0.02),
             targetDate,
             financingType: isRent ? 'Standard lease' : 'Pre-approved mortgage',
             contingencies: isRent
@@ -213,12 +258,12 @@ export function ListingDetailClient({ id }: { id: string }) {
       },
       isRent
         ? `Submitted reusable rental application for ${listing.address}`
-        : `Submitted Offer v1 ($${offerAmount.toLocaleString()}) for ${listing.address}`,
+        : `Submitted Offer v1 (${formattedOffer}) for ${listing.address}`,
     )
     setActionSubmitting(false)
     haptic.success()
     setActionModalOpen(false)
-    router.push(`/activity?highlight=${txId}`)
+    router.push(getOfferHref(txId))
   }
 
   const handleMessageSubmit = async (e: React.FormEvent) => {
@@ -226,17 +271,17 @@ export function ListingDetailClient({ id }: { id: string }) {
     if (!questionText.trim()) return
     haptic.step()
     setMsgSubmitting(true)
-    await new Promise((res) => window.setTimeout(res, 280))
-    startConversation(listing.id, questionText.trim())
+    await new Promise((res) => window.setTimeout(res, 220))
+    const convId = startConversation(listing.id, questionText.trim())
     setMsgSubmitting(false)
     haptic.success()
     setMessageModalOpen(false)
     setQuestionText('')
-    router.push('/messages')
+    router.push(`/messages?conversationId=${encodeURIComponent(convId)}`)
   }
 
   return (
-    <AppShell>
+    <>
       {/* Back breadcrumb & quick utility actions */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link
@@ -273,10 +318,11 @@ export function ListingDetailClient({ id }: { id: string }) {
             type="button"
             whileTap={{ scale: 0.9 }}
             onClick={() => {
+              const path = getListingHref(listing.id, { status: listing.status })
               const url =
                 typeof window !== 'undefined'
-                  ? `${window.location.origin}/listing/${listing.id}`
-                  : `https://houseiwant.com/listing/${listing.id}`
+                  ? `${window.location.origin}${path}`
+                  : `https://houseiwant.com${path}`
               void navigator.clipboard?.writeText(url).catch(() => {})
               haptic.success()
               setShareCopied(true)
@@ -535,11 +581,11 @@ export function ListingDetailClient({ id }: { id: string }) {
 
             <div className="mt-3 flex flex-wrap items-baseline gap-3">
               <h1 className="text-3xl font-semibold tracking-[-0.03em] text-foreground tabular-nums sm:text-4xl">
-                {formatListingPrice(listing.price, listing.mode, currency)}
+                {formatListingPrice(listing.price, listing.mode, currency, listing.currency)}
               </h1>
               {hasDrop && listing.previousPrice && (
                 <span className="text-base text-muted-foreground line-through tabular-nums">
-                  {formatListingPrice(listing.previousPrice, listing.mode, currency)}
+                  {formatListingPrice(listing.previousPrice, listing.mode, currency, listing.currency)}
                 </span>
               )}
             </div>
@@ -608,8 +654,8 @@ export function ListingDetailClient({ id }: { id: string }) {
               </h2>
               <span className="text-xl font-semibold text-foreground tabular-nums">
                 {isRent
-                  ? formatListingPrice(listing.price + (listing.depositAmount ?? listing.price), 'buy', currency)
-                  : formatListingPrice(totalMonthlyEst, 'rent', currency)}
+                  ? formatListingPrice(listing.price + (listing.depositAmount ?? listing.price), 'buy', currency, listing.currency)
+                  : formatListingPrice(totalMonthlyEst, 'rent', currency, listing.currency)}
               </span>
             </div>
 
@@ -618,13 +664,13 @@ export function ListingDetailClient({ id }: { id: string }) {
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">First period rent</dt>
                   <dd className="font-medium text-foreground tabular-nums">
-                    {formatListingPrice(listing.price, 'rent', currency)}
+                    {formatListingPrice(listing.price, 'rent', currency, listing.currency)}
                   </dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Security deposit (refundable)</dt>
                   <dd className="font-medium text-foreground tabular-nums">
-                    {formatListingPrice(listing.depositAmount ?? listing.price, 'buy', currency)}
+                    {formatListingPrice(listing.depositAmount ?? listing.price, 'buy', currency, listing.currency)}
                   </dd>
                 </div>
               </dl>
@@ -638,7 +684,7 @@ export function ListingDetailClient({ id }: { id: string }) {
                     value={downPct}
                     onChange={setDownPct}
                     label="Down payment"
-                    formatValue={(v) => `${v}% (${formatListingPrice(Math.round((listing.price * v) / 100), 'buy', currency)})`}
+                    formatValue={(v) => `${v}% (${formatListingPrice(Math.round((listing.price * v) / 100), 'buy', currency, listing.currency)})`}
                   />
                   <RangeSlider
                     min={4}
@@ -655,25 +701,25 @@ export function ListingDetailClient({ id }: { id: string }) {
                   <div>
                     <dt className="text-muted-foreground">Principal & interest</dt>
                     <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                      {formatListingPrice(Math.round(monthlyPI), 'rent', currency)}
+                      {formatListingPrice(Math.round(monthlyPI), 'rent', currency, listing.currency)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Est. property tax</dt>
                     <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                      {formatListingPrice(Math.round(monthlyTax), 'rent', currency)}
+                      {formatListingPrice(Math.round(monthlyTax), 'rent', currency, listing.currency)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Est. insurance</dt>
                     <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                      {formatListingPrice(monthlyIns, 'rent', currency)}
+                      {formatListingPrice(monthlyIns, 'rent', currency, listing.currency)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Service / estate dues</dt>
                     <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                      {monthlyHoa > 0 ? formatListingPrice(monthlyHoa, 'rent', currency) : currency === 'NGN' ? '₦0' : '$0'}
+                      {monthlyHoa > 0 ? formatListingPrice(monthlyHoa, 'rent', currency, listing.currency) : currency === 'NGN' ? '₦0' : '$0'}
                     </dd>
                   </div>
                 </dl>
@@ -698,7 +744,7 @@ export function ListingDetailClient({ id }: { id: string }) {
                 <dt className="text-xs text-muted-foreground">Annual tax (public record)</dt>
                 <dd className="mt-0.5 font-medium text-foreground tabular-nums">
                   {listing.taxAnnual
-                    ? formatListingPrice(listing.taxAnnual, 'buy', currency)
+                    ? formatListingPrice(listing.taxAnnual, 'buy', currency, listing.currency)
                     : 'Not publicly listed'}
                 </dd>
               </div>
@@ -732,7 +778,14 @@ export function ListingDetailClient({ id }: { id: string }) {
             <div className="relative mt-4 h-64 overflow-hidden rounded-2xl border border-black/[0.07]">
               <iframe
                 title={`Map of ${listing.neighborhood}`}
-                src="https://www.openstreetmap.org/export/embed.html?bbox=-122.71,45.50,-122.61,45.54&layer=mapnik"
+                src={`https://www.openstreetmap.org/export/embed.html?bbox=${resolveMapBbox({
+                  city: listing.city,
+                  neighborhood: listing.neighborhood,
+                  state: listing.state,
+                  lat: listing.lat,
+                  lng: listing.lng,
+                  span: 0.035,
+                })}&layer=mapnik`}
                 loading="lazy"
                 className="h-full w-full border-0"
               />
@@ -868,7 +921,7 @@ export function ListingDetailClient({ id }: { id: string }) {
               return (
                 <article key={s.id} className="group">
                   <Link
-                    href={`/listing/${s.id}`}
+                    href={getListingHref(s.id, { status: s.status })}
                     onClick={() => haptic.tap()}
                     className="relative block aspect-[4/3] w-full overflow-hidden rounded-2xl bg-muted"
                   >
@@ -881,9 +934,9 @@ export function ListingDetailClient({ id }: { id: string }) {
                     />
                   </Link>
                   <div className="mt-3 flex items-start justify-between gap-2">
-                    <Link href={`/listing/${s.id}`} className="min-w-0 flex-1">
+                    <Link href={getListingHref(s.id, { status: s.status })} className="min-w-0 flex-1">
                       <p className="text-[15px] font-semibold text-foreground tabular-nums">
-                        {formatListingPrice(s.price, s.mode, currency)}
+                        {formatListingPrice(s.price, s.mode, currency, s.currency)}
                       </p>
                       <p className="truncate text-sm text-foreground/85">{s.title}</p>
                       <p className="truncate text-xs text-muted-foreground">
@@ -1032,16 +1085,26 @@ export function ListingDetailClient({ id }: { id: string }) {
                   <span className="text-xs font-medium text-foreground/80">Time slot</span>
                   <select
                     value={tourSlot}
-                    onChange={(e) => setTourSlot(e.target.value)}
+                    onChange={(e) => {
+                      setTourSlot(e.target.value)
+                      setTourConflict('')
+                    }}
                     className="mt-1.5 w-full rounded-xl border border-border bg-background/60 px-3 py-2 text-base text-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
                   >
-                    <option>10:00 AM</option>
-                    <option>11:00 AM</option>
-                    <option>2:00 PM</option>
-                    <option>4:30 PM</option>
+                    {TOUR_TIME_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
+
+              {tourConflict && (
+                <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  {tourConflict}
+                </p>
+              )}
 
               <div className="mt-6 flex items-center justify-end gap-2">
                 <button
@@ -1089,14 +1152,16 @@ export function ListingDetailClient({ id }: { id: string }) {
 
               {!isRent && (
                 <label className="mt-4 block">
-                  <span className="text-xs font-medium text-foreground/80">Offer amount (USD)</span>
+                  <span className="text-xs font-medium text-foreground/80">
+                    Offer amount ({currency === 'NGN' ? '₦ NGN' : '$ USD'})
+                  </span>
                   <input
                     type="number"
                     required
-                    min={10000}
-                    step={1000}
-                    value={offerAmount}
-                    onChange={(e) => setOfferAmount(Number(e.target.value))}
+                    min={currency === 'NGN' ? 1_000_000 : 10_000}
+                    step={currency === 'NGN' ? 500_000 : 1_000}
+                    value={offerDisplayAmount}
+                    onChange={(e) => setOfferDisplayAmount(Number(e.target.value))}
                     className="mt-1.5 w-full rounded-xl border border-border bg-background/60 px-3.5 py-2.5 text-base font-medium text-foreground tabular-nums focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
                   />
                 </label>
@@ -1205,6 +1270,6 @@ export function ListingDetailClient({ id }: { id: string }) {
         targetId={listing.id}
         targetTitle={`${listing.title} (${listing.address})`}
       />
-    </AppShell>
+    </>
   )
 }

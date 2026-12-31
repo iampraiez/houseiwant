@@ -1,19 +1,24 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleSwitch } from '@/components/ui/toggle-switch'
 import { apiFetch } from '@/lib/api/client'
+import { useApiQuery } from '@/lib/api/use-query'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
 import { haptic } from '@/lib/haptics'
 import { sanitizeCsvCell } from '@/lib/security'
-import type { ModerationItem } from '@/lib/data/types'
+import type {
+  AdminAuditLogEntry,
+  AdminFeatureFlag,
+  AdminManagedUser,
+  ModerationItem,
+} from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 type AdminTab = 'overview' | 'moderation' | 'users' | 'config'
@@ -25,59 +30,11 @@ const TABS: { id: AdminTab; label: string }[] = [
   { id: 'config', label: 'Config & audit' },
 ]
 
-interface ManagedUser {
-  id: string
-  name: string
-  email: string
-  role: 'Buyer' | 'Renter' | 'Seller' | 'Agent'
-  plan: 'Free' | 'Plus'
-  verified: boolean
-  status: 'active' | 'suspended'
-  joined: string
+interface AdminOverviewResponse {
+  users: AdminManagedUser[]
+  flags: AdminFeatureFlag[]
+  auditLog: AdminAuditLogEntry[]
 }
-
-const INITIAL_USERS: ManagedUser[] = [
-  {
-    id: 'u-1',
-    name: 'Maya Lin',
-    email: 'maya.lin@example.com',
-    role: 'Buyer',
-    plan: 'Plus',
-    verified: true,
-    status: 'active',
-    joined: 'Nov 2026',
-  },
-  {
-    id: 'u-2',
-    name: 'Daniel Brooks',
-    email: 'daniel.brooks@example.com',
-    role: 'Agent',
-    plan: 'Plus',
-    verified: true,
-    status: 'active',
-    joined: 'Oct 2026',
-  },
-  {
-    id: 'u-3',
-    name: 'Claire Osei',
-    email: 'claire.osei@example.com',
-    role: 'Seller',
-    plan: 'Free',
-    verified: true,
-    status: 'active',
-    joined: 'Dec 2026',
-  },
-  {
-    id: 'u-4',
-    name: 'Tunde Adeyemi',
-    email: 'tunde.adeyemi@example.com',
-    role: 'Renter',
-    plan: 'Free',
-    verified: false,
-    status: 'active',
-    joined: '2 days ago',
-  },
-]
 
 const TRAFFIC_SERIES = {
   '7d': [
@@ -180,33 +137,28 @@ export default function AdminPage() {
   const [integrations, setIntegrations] = useState<IntegrationService[]>(INITIAL_INTEGRATIONS)
   const [pingingId, setPingingId] = useState<string | null>(null)
 
-  // Users state
-  const [users, setUsers] = useState<ManagedUser[]>(INITIAL_USERS)
+  // Persisted Admin users, feature flags & audit log via GET/PATCH /api/admin/*
+  const { data: overviewData, refetch: refetchOverview } = useApiQuery<AdminOverviewResponse>(
+    '/api/admin/overview',
+    {
+      enabled: Boolean(user.isAdmin),
+      staleTimeMs: 15_000,
+      invalidationPrefix: '/api/admin',
+    },
+  )
+
+  const [users, setUsers] = useState<AdminManagedUser[]>([])
+  const [flags, setFlags] = useState<AdminFeatureFlag[]>([])
+  const [adminLog, setAdminLog] = useState<AdminAuditLogEntry[]>([])
   const [userQuery, setUserQuery] = useState('')
-  const [roleFilter, setRoleFilter] = useState<'All' | ManagedUser['role']>('All')
+  const [roleFilter, setRoleFilter] = useState<'All' | AdminManagedUser['role']>('All')
 
-  // Audit log
-  const [adminLog, setAdminLog] = useState<{ id: string; time: string; action: string }[]>([
-    {
-      id: 'log-1',
-      time: '1 hr ago',
-      action: 'Automated parcel cross-check queued for 51 NE Fremont Ct',
-    },
-    {
-      id: 'log-2',
-      time: 'Yesterday',
-      action: 'Approved listing 1920 SE Division St, #104 (Identity Verified Owner)',
-    },
-  ])
-
-  // Feature flags
-  const [flags, setFlags] = useState({
-    ngnAnnualDefault: true,
-    walkthroughVideos: true,
-    offPlatformFollowUps: true,
-    autoParcelCheck: true,
-    strictEmailGate: true,
-  })
+  useEffect(() => {
+    if (!overviewData) return
+    setUsers(overviewData.users)
+    setFlags(overviewData.flags)
+    setAdminLog(overviewData.auditLog)
+  }, [overviewData])
 
   const [pendingConfirm, setPendingConfirm] = useState<null | {
     title: string
@@ -259,8 +211,11 @@ export default function AdminPage() {
   const totalInquiries = series.reduce((sum, s) => sum + s.inquiries, 0)
   const conversionRate = ((totalInquiries / totalVisits) * 100).toFixed(1)
 
-  const logAction = (action: string) => {
-    setAdminLog((prev) => [{ id: `log-${Date.now()}`, time: 'Just now', action }, ...prev])
+  const logAction = (action: string, target = 'System') => {
+    setAdminLog((prev) => [
+      { id: `log-${Date.now()}`, timestamp: 'Just now', actor: 'Admin Operator', action, target },
+      ...prev,
+    ])
   }
 
   const handlePingIntegration = async (svc: IntegrationService) => {
@@ -278,16 +233,18 @@ export default function AdminPage() {
             : s,
         ),
       )
-      logAction(`Health check passed for ${svc.name} (${res.latencyMs}ms)`)
+      logAction(`Health check passed (${res.latencyMs}ms)`, svc.name)
+      haptic.success()
     } catch {
       setIntegrations((prev) =>
         prev.map((s) =>
-          s.id === svc.id ? { ...s, status: 'operational', latencyMs: 112, checkedAt: 'Just now' } : s,
+          s.id === svc.id ? { ...s, status: 'degraded', latencyMs: 0, checkedAt: 'Failed just now' } : s,
         ),
       )
+      logAction('Health check unreachable / degraded', svc.name)
+      haptic.error()
     } finally {
       setPingingId(null)
-      haptic.success()
     }
   }
 
@@ -297,15 +254,16 @@ export default function AdminPage() {
     feedback?: string,
   ) => {
     moderateItem(item.id, decision, feedback)
-    logAction(`${decision.replace('_', ' ')} — ${item.title}`)
+    window.setTimeout(() => refetchOverview(), 200)
   }
 
   const handleExportAuditCsv = () => {
     haptic.success()
     const rows = [
-      'id,timestamp,action',
+      'id,timestamp,actor,action,target',
       ...adminLog.map(
-        (e) => `${sanitizeCsvCell(e.id)},${sanitizeCsvCell(e.time)},${sanitizeCsvCell(e.action)}`,
+        (e) =>
+          `${sanitizeCsvCell(e.id)},${sanitizeCsvCell(e.timestamp)},${sanitizeCsvCell(e.actor)},${sanitizeCsvCell(e.action)},${sanitizeCsvCell(e.target)}`,
       ),
     ].join('\n')
     const blob = new Blob([rows], { type: 'text/csv;charset=utf-8' })
@@ -322,7 +280,7 @@ export default function AdminPage() {
   // Strict Admin RBAC guard — relies strictly on server-issued `user.isAdmin` claim, never consumer persona
   if (!user.isAdmin) {
     return (
-      <AppShell>
+      <>
         <section className="py-24 text-center">
           <p className="font-serif text-4xl italic text-foreground/85">Restricted area.</p>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
@@ -337,12 +295,12 @@ export default function AdminPage() {
             </Link>
           </div>
         </section>
-      </AppShell>
+      </>
     )
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="pb-5">
         <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#1f74d1]">
@@ -930,7 +888,7 @@ export default function AdminPage() {
             />
 
             <div className="flex flex-wrap gap-1.5">
-              {(['All', 'Buyer', 'Renter', 'Seller', 'Agent'] as const).map((r) => (
+              {(['All', 'Buyer', 'Renter', 'Seller'] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
@@ -957,7 +915,7 @@ export default function AdminPage() {
                 <tr className="border-b border-black/[0.07] text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
                   <th className="py-3 pr-4 font-medium">User</th>
                   <th className="px-3 py-3 font-medium">Role</th>
-                  <th className="px-3 py-3 font-medium">Plan</th>
+                  <th className="px-3 py-3 font-medium">Listings</th>
                   <th className="px-3 py-3 font-medium">Status</th>
                   <th className="px-3 py-3 font-medium">Joined</th>
                   <th className="py-3 pl-3 text-right font-medium">Actions</th>
@@ -980,19 +938,7 @@ export default function AdminPage() {
                       <p className="text-muted-foreground">{u.email}</p>
                     </td>
                     <td className="px-3 py-3.5 text-foreground/85">{u.role}</td>
-                    <td className="px-3 py-3.5">
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
-                          u.plan === 'Plus'
-                            ? 'bg-[#EAF4FF] text-[#1f74d1]'
-                            : 'bg-black/[0.04] text-muted-foreground',
-                        )}
-                      >
-                        {u.plan === 'Plus' && <span aria-hidden>✦</span>}
-                        {u.plan}
-                      </span>
-                    </td>
+                    <td className="px-3 py-3.5 tabular-nums text-muted-foreground">{u.listings}</td>
                     <td className="px-3 py-3.5">
                       <span
                         className={cn(
@@ -1026,7 +972,20 @@ export default function AdminPage() {
                                       x.id === u.id ? { ...x, verified: true } : x,
                                     ),
                                   )
-                                  logAction(`Manually verified ID for ${u.email}`)
+                                  void apiFetch<{ users: AdminManagedUser[]; auditLog: AdminAuditLogEntry[] }>(
+                                    `/api/admin/users/${u.id}`,
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({
+                                        verified: true,
+                                        auditAction: 'Verified user identity via Layer 2 KYC',
+                                      }),
+                                    },
+                                  )
+                                    .then((res) => {
+                                      if (res?.auditLog) setAdminLog(res.auditLog)
+                                    })
+                                    .catch(() => {})
                                 },
                               })
                             }}
@@ -1053,7 +1012,20 @@ export default function AdminPage() {
                                       x.id === u.id ? { ...x, status: 'suspended' } : x,
                                     ),
                                   )
-                                  logAction(`Suspended user ${u.email}`)
+                                  void apiFetch<{ users: AdminManagedUser[]; auditLog: AdminAuditLogEntry[] }>(
+                                    `/api/admin/users/${u.id}`,
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({
+                                        status: 'suspended',
+                                        auditAction: 'Suspended user account',
+                                      }),
+                                    },
+                                  )
+                                    .then((res) => {
+                                      if (res?.auditLog) setAdminLog(res.auditLog)
+                                    })
+                                    .catch(() => {})
                                 },
                               })
                             }}
@@ -1066,11 +1038,33 @@ export default function AdminPage() {
                             type="button"
                             whileTap={{ scale: 0.95 }}
                             onClick={() => {
-                              haptic.success()
-                              setUsers((prev) =>
-                                prev.map((x) => (x.id === u.id ? { ...x, status: 'active' } : x)),
-                              )
-                              logAction(`Restored user ${u.email}`)
+                              haptic.tap()
+                              setPendingConfirm({
+                                title: `Restore ${u.name}?`,
+                                description:
+                                  'Restores active platform access for this account and records the action in the audit log.',
+                                confirmLabel: 'Restore account',
+                                tone: 'default',
+                                action: () => {
+                                  setUsers((prev) =>
+                                    prev.map((x) => (x.id === u.id ? { ...x, status: 'active' } : x)),
+                                  )
+                                  void apiFetch<{ users: AdminManagedUser[]; auditLog: AdminAuditLogEntry[] }>(
+                                    `/api/admin/users/${u.id}`,
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({
+                                        status: 'active',
+                                        auditAction: 'Restored user account',
+                                      }),
+                                    },
+                                  )
+                                    .then((res) => {
+                                      if (res?.auditLog) setAdminLog(res.auditLog)
+                                    })
+                                    .catch(() => {})
+                                },
+                              })
                             }}
                             className="rounded-full bg-[#EAF4FF] px-3 py-1 text-[11px] font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
                           >
@@ -1098,46 +1092,30 @@ export default function AdminPage() {
               </p>
 
               <div className="mt-4 divide-y divide-black/[0.06] border-t border-black/[0.06]">
-                {(
-                  [
-                    {
-                      key: 'ngnAnnualDefault',
-                      label: 'NGN annual rent display',
-                      desc: 'Format Naira rentals on annual (/yr) cadence automatically.',
-                    },
-                    {
-                      key: 'walkthroughVideos',
-                      label: 'Listing walkthrough videos',
-                      desc: 'Allow owners to attach walkthrough videos alongside gallery photos.',
-                    },
-                    {
-                      key: 'offPlatformFollowUps',
-                      label: 'Off-platform follow-up check-ins',
-                      desc: 'Let buyers/renters log direct agreements without forced paperwork.',
-                    },
-                    {
-                      key: 'strictEmailGate',
-                      label: 'Strict email OTP gate',
-                      desc: 'Require email verification before accessing the dashboard.',
-                    },
-                    {
-                      key: 'autoParcelCheck',
-                      label: 'Automated parcel cross-check',
-                      desc: 'Run public-record lookup on new submissions where supported.',
-                    },
-                  ] as const
-                ).map((item) => (
+                {flags.map((item) => (
                   <div key={item.key} className="flex items-center justify-between gap-4 py-3.5">
                     <div>
                       <p className="text-sm font-medium text-foreground">{item.label}</p>
                       <p className="text-xs text-muted-foreground">{item.desc}</p>
                     </div>
                     <ToggleSwitch
-                      checked={flags[item.key]}
+                      checked={item.enabled}
                       label={item.label}
                       onChange={(val) => {
-                        setFlags((prev) => ({ ...prev, [item.key]: val }))
-                        logAction(`Toggled ${item.label} ${val ? 'ON' : 'OFF'}`)
+                        setFlags((prev) =>
+                          prev.map((f) => (f.key === item.key ? { ...f, enabled: val } : f)),
+                        )
+                        void apiFetch<{ flags: AdminFeatureFlag[]; auditLog: AdminAuditLogEntry[] }>(
+                          `/api/admin/flags/${item.key}`,
+                          {
+                            method: 'PATCH',
+                            body: JSON.stringify({ enabled: val }),
+                          },
+                        )
+                          .then((res) => {
+                            if (res?.auditLog) setAdminLog(res.auditLog)
+                          })
+                          .catch(() => {})
                       }}
                     />
                   </div>
@@ -1195,9 +1173,14 @@ export default function AdminPage() {
             <ul className="mt-4 divide-y divide-black/[0.05] border-t border-black/[0.06] text-xs">
               {adminLog.map((entry) => (
                 <li key={entry.id} className="flex items-baseline justify-between gap-4 py-3">
-                  <span className="text-foreground/90">{entry.action}</span>
+                  <span className="text-foreground/90">
+                    {entry.action}
+                    {entry.target ? (
+                      <span className="text-muted-foreground"> · {entry.target}</span>
+                    ) : null}
+                  </span>
                   <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                    {entry.time}
+                    {entry.timestamp}
                   </span>
                 </li>
               ))}
@@ -1218,6 +1201,6 @@ export default function AdminPage() {
           setPendingConfirm(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }

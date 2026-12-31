@@ -1,15 +1,17 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PlusInlinePrompt } from '@/components/ui/plus-inline-prompt'
 import { UnsavedChangesGuard } from '@/components/ui/unsaved-changes-guard'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { countActiveOwnListings, getPlanLimits } from '@/lib/entitlements'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import type { Listing, ListingStatus } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
@@ -59,18 +61,36 @@ const WINDOWS = ['Morning (9am–12pm)', 'Afternoon (12pm–4pm)', 'Evening (4pm
 const SPRING = { type: 'spring' as const, stiffness: 460, damping: 28 }
 
 export default function MyListingsPage() {
-  const { user, listings, updateListingStatus } = useHouseIWant()
+  const { user, listings, updateUser, updateListingStatus } = useHouseIWant()
   const currency = user.currency ?? 'USD'
+  const limits = getPlanLimits(user)
+  const activeOwnCount = useMemo(() => countActiveOwnListings(listings), [listings])
+  const [plusPrompt, setPlusPrompt] = useState<{ title: string; description: string } | null>(null)
+
+  const persistedAvail = useMemo(() => {
+    const raw = user.showingAvailability
+    const parsedWindows = raw?.window
+      ? raw.window.split(' | ').filter(Boolean)
+      : ['Morning (9am–12pm)', 'Afternoon (12pm–4pm)']
+    return {
+      days: raw?.days ?? ['Wed', 'Thu', 'Sat', 'Sun'],
+      windows: parsedWindows,
+      allowDirect: raw?.autoConfirmVerified ?? true,
+    }
+  }, [user.showingAvailability])
 
   const [tab, setTab] = useState<StatusTab>('all')
-  const [savedAvail, setSavedAvail] = useState({
-    days: ['Wed', 'Thu', 'Sat', 'Sun'],
-    windows: ['Morning (9am–12pm)', 'Afternoon (12pm–4pm)'],
-    allowDirect: true,
-  })
-  const [availDays, setAvailDays] = useState<string[]>(savedAvail.days)
-  const [availWindows, setAvailWindows] = useState<string[]>(savedAvail.windows)
-  const [allowDirectInspection, setAllowDirectInspection] = useState(savedAvail.allowDirect)
+  const [savedAvail, setSavedAvail] = useState(persistedAvail)
+  const [availDays, setAvailDays] = useState<string[]>(persistedAvail.days)
+  const [availWindows, setAvailWindows] = useState<string[]>(persistedAvail.windows)
+  const [allowDirectInspection, setAllowDirectInspection] = useState(persistedAvail.allowDirect)
+
+  useEffect(() => {
+    setSavedAvail(persistedAvail)
+    setAvailDays(persistedAvail.days)
+    setAvailWindows(persistedAvail.windows)
+    setAllowDirectInspection(persistedAvail.allowDirect)
+  }, [persistedAvail])
   const [pendingConfirm, setPendingConfirm] = useState<null | {
     title: string
     description: string
@@ -90,10 +110,18 @@ export default function MyListingsPage() {
 
   const handleSaveAvailability = () => {
     haptic.success()
-    setSavedAvail({
+    const next = {
       days: [...availDays],
       windows: [...availWindows],
       allowDirect: allowDirectInspection,
+    }
+    setSavedAvail(next)
+    updateUser({
+      showingAvailability: {
+        days: next.days,
+        window: next.windows.join(' | '),
+        autoConfirmVerified: next.allowDirect,
+      },
     })
   }
 
@@ -159,7 +187,7 @@ export default function MyListingsPage() {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-6">
         <div>
@@ -194,6 +222,16 @@ export default function MyListingsPage() {
           </div>
         ))}
       </dl>
+
+      {plusPrompt && (
+        <PlusInlinePrompt
+          className="mt-5"
+          title={plusPrompt.title}
+          description={plusPrompt.description}
+          currency={currency}
+          onDismiss={() => setPlusPrompt(null)}
+        />
+      )}
 
       {/* Status filter pills */}
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -242,12 +280,8 @@ export default function MyListingsPage() {
         <section className="mt-7 grid grid-cols-1 gap-x-8 gap-y-10 lg:grid-cols-2">
           {filtered.map((item, idx) => {
             const meta = STATUS_META[item.status]
-            const isPublicLive =
-              (item.status === 'live' || item.status === 'under_offer') &&
-              !item.id.startsWith('listing-')
-            const detailHref = isPublicLive
-              ? `/listing/${item.id}`
-              : `/my-listings/preview?id=${encodeURIComponent(item.id)}`
+            const isPublicLive = item.status === 'live' || item.status === 'under_offer'
+            const detailHref = getListingHref(item.id, { status: item.status })
             return (
               <article
                 key={item.id}
@@ -287,7 +321,7 @@ export default function MyListingsPage() {
                       </div>
 
                       <p className="mt-1.5 text-lg font-semibold text-foreground tabular-nums">
-                        {formatListingPrice(item.price, item.mode, currency)}
+                        {formatListingPrice(item.price, item.mode, currency, item.currency)}
                       </p>
                       <Link
                         href={detailHref}
@@ -322,19 +356,46 @@ export default function MyListingsPage() {
                       <div>
                         <dt className="text-muted-foreground">Saves</dt>
                         <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                          {item.metrics.saves}
+                          {limits.showFullListingAnalytics ? (
+                            item.metrics.saves
+                          ) : (
+                            <Link
+                              href={`/checkout?currency=${currency}`}
+                              className="text-[11px] font-medium text-[#1f74d1] hover:underline"
+                            >
+                              ✦ Plus
+                            </Link>
+                          )}
                         </dd>
                       </div>
                       <div>
                         <dt className="text-muted-foreground">Inquiries</dt>
                         <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                          {item.metrics.inquiries}
+                          {limits.showFullListingAnalytics ? (
+                            item.metrics.inquiries
+                          ) : (
+                            <Link
+                              href={`/checkout?currency=${currency}`}
+                              className="text-[11px] font-medium text-[#1f74d1] hover:underline"
+                            >
+                              ✦ Plus
+                            </Link>
+                          )}
                         </dd>
                       </div>
                       <div>
                         <dt className="text-muted-foreground">Tours</dt>
                         <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
-                          {item.metrics.tours}
+                          {limits.showFullListingAnalytics ? (
+                            item.metrics.tours
+                          ) : (
+                            <Link
+                              href={`/checkout?currency=${currency}`}
+                              className="text-[11px] font-medium text-[#1f74d1] hover:underline"
+                            >
+                              ✦ Plus
+                            </Link>
+                          )}
                         </dd>
                       </div>
                     </dl>
@@ -357,6 +418,15 @@ export default function MyListingsPage() {
                         whileTap={{ scale: 0.96 }}
                         transition={SPRING}
                         onClick={() => {
+                          if (activeOwnCount >= limits.maxActiveListings) {
+                            haptic.tap()
+                            setPlusPrompt({
+                              title: `Active listing limit reached (${limits.maxActiveListings} on Free)`,
+                              description:
+                                'Free includes 1 active listing plus unlimited drafts. Pause an active listing or upgrade to Plus to publish unlimited properties with priority search placement.',
+                            })
+                            return
+                          }
                           haptic.success()
                           updateListingStatus(item.id, 'pending_review')
                         }}
@@ -608,6 +678,6 @@ export default function MyListingsPage() {
           setPendingConfirm(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }

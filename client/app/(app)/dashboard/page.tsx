@@ -4,10 +4,10 @@ import { useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref, getOfferHref, getSavedSearchHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import type { TransactionStatus } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
@@ -56,7 +56,7 @@ export default function DashboardPage() {
   const galleryItems = galleryTab === 'saved' ? savedListings : recommendedListings
 
   return (
-    <AppShell>
+    <>
       {/* Clean Editorial Header */}
       <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
         <div>
@@ -89,7 +89,7 @@ export default function DashboardPage() {
       >
         {[
           { label: 'Active deals', value: activeTransactions.length, href: '/activity' },
-          { label: 'Upcoming tours', value: upcomingTours.length, href: '/activity' },
+          { label: 'Upcoming tours', value: upcomingTours.length, href: '/tours' },
           { label: 'Saved homes', value: savedListings.length, href: '/saved' },
           { label: 'Unread messages', value: unreadMessages, href: '/messages' },
         ].map((item, idx) => (
@@ -137,7 +137,7 @@ export default function DashboardPage() {
               return (
                 <motion.div key={tx.id} whileTap={{ scale: 0.985 }} className="h-full">
                   <Link
-                    href={`/offer/${tx.id}`}
+                    href={getOfferHref(tx.id)}
                     onClick={() => haptic.tap()}
                     className="flex h-full flex-col justify-between rounded-2xl border border-black/[0.06] bg-white/95 p-4 transition-all hover:border-[#62B2FE]/55 hover:shadow-[0_14px_30px_-22px_rgba(31,116,209,0.28)]"
                   >
@@ -196,7 +196,7 @@ export default function DashboardPage() {
               return (
                 <motion.div key={tour.id} whileTap={{ scale: 0.985 }} className="h-full">
                   <Link
-                    href={listing ? `/listing/${listing.id}` : '/activity'}
+                    href={listing ? getListingHref(listing.id, { status: listing.status }) : '/tours'}
                     onClick={() => haptic.tap()}
                     className="flex h-full flex-col justify-between rounded-2xl border border-black/[0.06] bg-white/95 p-4 transition-all hover:border-[#62B2FE]/55 hover:shadow-[0_14px_30px_-22px_rgba(31,116,209,0.28)]"
                   >
@@ -323,7 +323,7 @@ export default function DashboardPage() {
                   return (
                     <article key={l.id} className="group">
                       <Link
-                        href={`/listing/${l.id}`}
+                        href={getListingHref(l.id, { status: l.status })}
                         onClick={() => haptic.tap()}
                         className="relative block aspect-[4/3] w-full overflow-hidden rounded-2xl bg-muted"
                       >
@@ -343,9 +343,9 @@ export default function DashboardPage() {
                       </Link>
 
                       <div className="mt-3 flex items-start justify-between gap-3">
-                        <Link href={`/listing/${l.id}`} onClick={() => haptic.tap()} className="min-w-0 flex-1">
+                        <Link href={getListingHref(l.id, { status: l.status })} onClick={() => haptic.tap()} className="min-w-0 flex-1">
                           <p className="text-[15px] font-semibold tracking-[-0.015em] text-foreground tabular-nums">
-                            {formatListingPrice(l.price, l.mode, currency)}
+                            {formatListingPrice(l.price, l.mode, currency, l.currency)}
                           </p>
                           <p className="mt-0.5 truncate text-sm text-foreground/85">{l.title}</p>
                           <p className="truncate text-xs text-muted-foreground">
@@ -389,7 +389,7 @@ export default function DashboardPage() {
             <h2 id="searches-heading" className="text-sm font-semibold text-foreground">
               Saved searches
             </h2>
-            <Link href="/account" className="link-fill text-xs font-medium">
+            <Link href="/account?tab=notifications" className="link-fill text-xs font-medium">
               Alert settings
             </Link>
           </div>
@@ -397,7 +397,7 @@ export default function DashboardPage() {
             {savedSearches.map((s) => (
               <motion.div key={s.id} whileTap={{ scale: 0.96 }}>
                 <Link
-                  href={`/search?mode=${s.mode}&q=${encodeURIComponent(s.query)}`}
+                  href={getSavedSearchHref(s)}
                   onClick={() => haptic.tap()}
                   className="inline-flex items-center gap-2 rounded-full border border-black/[0.07] bg-white px-4 py-2 text-xs font-medium text-foreground transition-colors hover:border-[#62B2FE]/60 hover:text-brand-ink"
                 >
@@ -411,6 +411,6 @@ export default function DashboardPage() {
           </div>
         </section>
       )}
-    </AppShell>
+    </>
   )
 }

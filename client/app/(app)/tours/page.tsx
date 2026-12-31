@@ -4,12 +4,12 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import { sanitizeExternalUrl } from '@/lib/security'
 import type { TourRequest, TourStatus, TourType } from '@/lib/data/types'
@@ -176,7 +176,7 @@ export default function ToursPage() {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-6">
         <div>
@@ -220,7 +220,7 @@ export default function ToursPage() {
                 >
                   {liveListings.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.address} ({l.city}) — {formatListingPrice(l.price, l.mode, currency)}
+                      {l.address} ({l.city}) — {formatListingPrice(l.price, l.mode, currency, l.currency)}
                     </option>
                   ))}
                 </select>
@@ -392,7 +392,7 @@ export default function ToursPage() {
                   <div className="flex items-start gap-4">
                     {listing && (
                       <Link
-                        href={`/listing/${listing.id}`}
+                        href={getListingHref(listing.id, { status: listing.status })}
                         onClick={() => haptic.tap()}
                         className="relative h-20 w-28 shrink-0 overflow-hidden rounded-2xl bg-muted"
                       >
@@ -409,15 +409,22 @@ export default function ToursPage() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
-                            badge.cls,
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
+                              badge.cls,
+                            )}
+                          >
+                            <span className={cn('h-1.5 w-1.5 rounded-full', badge.dot)} />
+                            {badge.label}
+                          </span>
+                          {listing?.isOwnListing && (
+                            <span className="rounded-full bg-[#EAF4FF] px-2 py-0.5 text-[10px] font-medium text-[#1f74d1]">
+                              Incoming host request
+                            </span>
                           )}
-                        >
-                          <span className={cn('h-1.5 w-1.5 rounded-full', badge.dot)} />
-                          {badge.label}
-                        </span>
+                        </div>
 
                         <span className="text-[11px] text-muted-foreground">
                           {tour.type === 'virtual' ? 'Virtual walkthrough' : 'In-person viewing'}
@@ -425,7 +432,7 @@ export default function ToursPage() {
                       </div>
 
                       <Link
-                        href={listing ? `/listing/${listing.id}` : '/search'}
+                        href={listing ? getListingHref(listing.id, { status: listing.status }) : '/search'}
                         onClick={() => haptic.tap()}
                         className="link-fill mt-1.5 inline-block truncate text-base font-medium text-foreground"
                       >
@@ -436,7 +443,7 @@ export default function ToursPage() {
                         <p className="text-xs text-muted-foreground">
                           {listing.neighborhood}, {listing.city} ·{' '}
                           <span className="font-medium text-foreground/80 tabular-nums">
-                            {formatListingPrice(listing.price, listing.mode, currency)}
+                            {formatListingPrice(listing.price, listing.mode, currency, listing.currency)}
                           </span>
                         </p>
                       )}
@@ -669,18 +676,23 @@ export default function ToursPage() {
                 {/* Action strip */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    {tour.status === 'requested' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptic.success()
-                          updateTourStatus(tour.id, 'confirmed')
-                        }}
-                        className="rounded-full bg-[#EAF4FF] px-3 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
-                      >
-                        Confirm
-                      </button>
-                    )}
+                    {tour.status === 'requested' &&
+                      (listing?.isOwnListing ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.success()
+                            updateTourStatus(tour.id, 'confirmed')
+                          }}
+                          className="rounded-full bg-[#EAF4FF] px-3 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
+                        >
+                          Confirm showing
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">
+                          Awaiting host confirmation
+                        </span>
+                      ))}
 
                     {tour.status === 'confirmed' && (
                       <button
@@ -773,6 +785,6 @@ export default function ToursPage() {
           setCancelTourId(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }

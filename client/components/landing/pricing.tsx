@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Reveal } from '@/components/ui/reveal'
 import { SectionHeading } from '@/components/landing/section-heading'
+import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/utils'
 
@@ -12,18 +13,18 @@ type BillingCycle = 'monthly' | 'yearly'
 type Currency = 'USD' | 'NGN'
 
 const FREE_FEATURES = [
-  'Browse verified listings with interactive maps & walkthrough videos',
-  'Publish listings & manage showing availability',
-  'Save favorite homes & share public shortlists',
-  'Private in-app messaging (phone stays hidden)',
+  'Unlimited browsing with real maps, walkthrough videos & NGN / USD pricing',
+  'Private messaging, tour scheduling (.ics) & structured offers / direct deals',
+  '1 active search alert (Daily / Weekly), 1 collection & 2-home comparison',
+  '1 active property listing (plus unlimited drafts) & up to 3 stored documents',
 ]
 
 const PLUS_FEATURES = [
   'Everything in Free, plus:',
-  'Unlimited saved searches, collections & side-by-side comparison',
-  'Versioned offers, rental applications & direct off-platform tracking',
-  'Document Centre with optional e-signature status',
-  'Priority instant alerts & USD / NGN multi-currency tools',
+  'Unlimited saved searches & real-time Instant alerts before homes go',
+  'Unlimited collections & 4-home side-by-side comparison',
+  'Unlimited Document Centre vault & one-click e-signature requests',
+  'Unlimited active listings, priority search placement & full seller analytics',
 ]
 
 const FREE_PRICE: Record<Currency, string> = {
@@ -81,9 +82,12 @@ function Check() {
 }
 
 export function Pricing() {
+  const { hydrated, isAuthenticated, user } = useHouseIWant()
   const [billing, setBilling] = useState<BillingCycle>('yearly')
   const [currency, setCurrency] = useState<Currency>('USD')
   const paid = PLUS_PRICING[currency][billing]
+  const signedIn = hydrated && isAuthenticated
+  const isPlus = signedIn && user.subscription?.plan === 'plus'
 
   return (
     <section
@@ -176,12 +180,18 @@ export function Pricing() {
             </ul>
 
             <LiquidMetalButton
-              href={`/signup?plan=free&currency=${currency}`}
+              href={
+                signedIn
+                  ? user.isAdmin
+                    ? '/admin'
+                    : '/dashboard'
+                  : `/signup?plan=free&currency=${currency}`
+              }
               variant="dark"
               fullWidth
               className="mt-10"
             >
-              Get Started Free
+              {signedIn ? 'Open Workspace' : 'Get Started Free'}
             </LiquidMetalButton>
           </article>
         </Reveal>
@@ -277,12 +287,18 @@ export function Pricing() {
             </ul>
 
             <LiquidMetalButton
-              href={`/signup?plan=plus&billing=${billing}&currency=${currency}`}
+              href={
+                signedIn
+                  ? isPlus
+                    ? '/account'
+                    : `/checkout?billing=${billing}&currency=${currency}`
+                  : `/signup?plan=plus&billing=${billing}&currency=${currency}`
+              }
               variant="accent"
               fullWidth
               className="mt-10"
             >
-              Start Your Journey
+              {isPlus ? 'Manage Plus Plan' : signedIn ? 'Upgrade to Plus' : 'Start Your Journey'}
             </LiquidMetalButton>
           </article>
         </Reveal>

@@ -8,9 +8,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import heroHome from '@/public/images/hero-home-day.png'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
-import { ApiError, apiFetch } from '@/lib/api/client'
+import { ApiError, IS_API_MOCKING, apiFetch } from '@/lib/api/client'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
+import type { UserProfile } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 const CODE_LENGTH = 6
@@ -21,7 +22,7 @@ type VerifyStatus = 'idle' | 'verifying' | 'invalid' | 'expired' | 'verified'
 function VerifyEmailForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { user, updateUser } = useHouseIWant()
+  const { hydrated, isAuthenticated, user, applyAuthSession } = useHouseIWant()
 
   const email = searchParams.get('email') || user.email || 'you@example.com'
   const plan = searchParams.get('plan')
@@ -42,6 +43,14 @@ function VerifyEmailForm() {
 
   const inputRefs = useRef<(HTMLInputElement | null)[]>([])
 
+  // Redirect already-verified users away from stale OTP screen (unless actively finishing verification animation)
+  useEffect(() => {
+    if (!hydrated || status === 'verified' || status === 'verifying') return
+    if (isAuthenticated && user.verifications.email) {
+      router.replace(user.isAdmin ? '/admin' : user.hasCompletedOnboarding === false ? '/onboarding' : '/dashboard')
+    }
+  }, [hydrated, isAuthenticated, user.verifications.email, user.isAdmin, user.hasCompletedOnboarding, status, router])
+
   // Cooldown timer for resending the code
   useEffect(() => {
     if (cooldown <= 0) return
@@ -56,11 +65,16 @@ function VerifyEmailForm() {
     setErrorMsg('')
 
     try {
-      await apiFetch('/api/auth/verify-email', {
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile }>('/api/auth/verify-email', {
         method: 'POST',
         body: JSON.stringify({ email, code }),
       })
-      updateUser({ verifications: { ...user.verifications, email: true } })
+      await applyAuthSession(
+        res.user ?? {
+          ...user,
+          verifications: { ...user.verifications, email: true },
+        },
+      )
       setStatus('verified')
       haptic.success()
       window.setTimeout(() => router.push(nextRoute), 950)
@@ -74,20 +88,8 @@ function VerifyEmailForm() {
         setStatus('invalid')
         setErrorMsg(err.message)
       } else {
-        // Fallback if service workers are unavailable on non-HTTPS LAN IP
-        if (code === '482916') {
-          updateUser({ verifications: { ...user.verifications, email: true } })
-          setStatus('verified')
-          haptic.success()
-          window.setTimeout(() => router.push(nextRoute), 950)
-          return
-        } else if (code === '000000') {
-          setStatus('expired')
-          setErrorMsg('This verification code has expired. Request a new code below.')
-        } else {
-          setStatus('invalid')
-          setErrorMsg('That code does not match. Check your email and try again.')
-        }
+        setStatus('invalid')
+        setErrorMsg('Unable to verify code right now. Check your connection and try again.')
       }
       // Clear wrong/expired digits after shake so box 1 is empty and ready for fresh entry
       window.setTimeout(() => {
@@ -158,13 +160,10 @@ function VerifyEmailForm() {
     setResending(true)
     setResentNote(false)
     try {
-      await apiFetch('/api/auth/resend-code', {
+      await apiFetch('/api/auth/resend-verification', {
         method: 'POST',
         body: JSON.stringify({ email }),
       })
-    } catch {
-      // Continue smoothly in preview mode
-    } finally {
       setResending(false)
       setCooldown(RESEND_SECONDS)
       setResentNote(true)
@@ -173,6 +172,12 @@ function VerifyEmailForm() {
       setErrorMsg('')
       inputRefs.current[0]?.focus()
       haptic.success()
+    } catch (err) {
+      setResending(false)
+      haptic.error()
+      setErrorMsg(
+        err instanceof ApiError ? err.message : 'Unable to resend code right now. Try again shortly.',
+      )
     }
   }
 
@@ -338,12 +343,14 @@ function VerifyEmailForm() {
                     </Link>
                   </div>
 
-                  {/* Subtle preview helper so every state is easy to test in dev */}
-                  <p className="mt-7 rounded-xl border border-black/[0.05] bg-background/70 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-                    Preview mode: enter <span className="font-semibold text-foreground">482916</span>{' '}
-                    to verify, or <span className="font-semibold text-foreground">000000</span> to
-                    preview an expired code.
-                  </p>
+                  {/* Subtle preview helper shown only when API mocking is enabled */}
+                  {IS_API_MOCKING && (
+                    <p className="mt-7 rounded-xl border border-black/[0.05] bg-background/70 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                      Preview mode: enter <span className="font-semibold text-foreground">482916</span>{' '}
+                      to verify, or <span className="font-semibold text-foreground">000000</span> to
+                      preview an expired code.
+                    </p>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>

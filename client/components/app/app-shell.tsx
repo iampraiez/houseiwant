@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
@@ -10,10 +11,22 @@ import { UserAvatar } from '@/components/ui/user-avatar'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
 import type { PersonaRole } from '@/lib/data/types'
-import { CommandPalette } from '@/components/app/command-palette'
-import { NotificationsDrawer } from '@/components/app/notifications-drawer'
-import { PageCoachmark } from '@/components/app/page-coachmark'
 import { cn } from '@/lib/utils'
+
+const CommandPalette = dynamic(
+  () => import('@/components/app/command-palette').then((m) => m.CommandPalette),
+  { ssr: false },
+)
+const NotificationsDrawer = dynamic(
+  () => import('@/components/app/notifications-drawer').then((m) => m.NotificationsDrawer),
+  { ssr: false },
+)
+const PageCoachmark = dynamic(
+  () => import('@/components/app/page-coachmark').then((m) => m.PageCoachmark),
+  { ssr: false },
+)
+
+const SIDEBAR_STORAGE_KEY = 'houseiwant-sidebar-collapsed'
 
 type NavIconKind =
   | 'dashboard'
@@ -119,10 +132,25 @@ function NavIcon({ kind, className }: { kind: NavIconKind; className?: string })
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
-  const { user, setPersona, notifications, conversations, tours, moderationQueue } = useHouseIWant()
+  const {
+    hydrated,
+    isAuthenticated,
+    user,
+    logout,
+    setPersona,
+    notifications,
+    conversations,
+    tours,
+    moderationQueue,
+  } = useHouseIWant()
 
-  // Strict email-verification gate + redirect Admin away from consumer /dashboard
+  // Strict authentication + email-verification gate + Admin workspace boundary
   useEffect(() => {
+    if (!hydrated) return
+    if (!isAuthenticated) {
+      router.replace(`/login?next=${encodeURIComponent(pathname || '/dashboard')}`)
+      return
+    }
     if (!user.verifications.email) {
       router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
       return
@@ -130,13 +158,50 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (user.isAdmin && pathname === '/dashboard') {
       router.replace('/admin')
     }
-  }, [user.verifications.email, user.email, user.isAdmin, pathname, router])
+  }, [hydrated, isAuthenticated, user.verifications.email, user.email, user.isAdmin, pathname, router])
+
+  const handleSignOut = async () => {
+    haptic.tap()
+    setPersonaOpen(false)
+    setMobileOpen(false)
+    await logout()
+    router.push('/login')
+  }
 
   const [collapsed, setCollapsed] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [cmdLoaded, setCmdLoaded] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [notifLoaded, setNotifLoaded] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [personaOpen, setPersonaOpen] = useState(false)
+
+  // Hydrate persisted sidebar collapsed state once on mount (prevents SSR mismatch)
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1') {
+        setCollapsed(true)
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? '1' : '0')
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [collapsed])
+
+  useEffect(() => {
+    if (cmdOpen && !cmdLoaded) setCmdLoaded(true)
+  }, [cmdOpen, cmdLoaded])
+
+  useEffect(() => {
+    if (notifOpen && !notifLoaded) setNotifLoaded(true)
+  }, [notifOpen, notifLoaded])
 
   // Close persona popover & mobile drawer on Escape / click-outside
   useEffect(() => {
@@ -428,14 +493,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             data-tour="sidebar-persona"
             onClick={() => {
-              haptic.tap()
               if (isAdminSession) {
-                router.push('/login')
+                void handleSignOut()
               } else {
+                haptic.tap()
                 setPersonaOpen((v) => !v)
               }
             }}
-            title={isAdminSession ? 'Sign out to switch account' : 'Switch view'}
+            title={isAdminSession ? 'Sign out' : 'Switch view or sign out'}
             className={cn(
               'flex w-full items-center gap-2.5 rounded-xl p-2 text-left transition-colors hover:bg-black/[0.035]',
               collapsed && 'justify-center p-1.5',
@@ -507,6 +572,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                     {user.persona === p.id && <span className="h-1.5 w-1.5 rounded-full bg-[#62B2FE]" />}
                   </button>
                 ))}
+                <div className="mt-1 border-t border-black/[0.06] pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[#d9435f] transition-colors hover:bg-red-50/80"
+                  >
+                    Sign out
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -590,7 +664,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Main Workspace Canvas — comfortable desktop width without excess side whitespace */}
         <main id="app-main" className="mx-auto w-full max-w-[1360px] flex-1 px-4 pb-20 pt-7 sm:px-8 sm:pt-9 lg:px-10">
-          {children}
+          {!hydrated || !isAuthenticated || !user.verifications.email ? <PageSkeleton /> : children}
         </main>
       </div>
 
@@ -668,11 +742,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {isAdminSession ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      haptic.tap()
-                      setMobileOpen(false)
-                      router.push('/login')
-                    }}
+                    onClick={() => void handleSignOut()}
                     className="flex w-full items-center justify-center rounded-xl bg-red-50/80 px-3 py-2 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70"
                   >
                     Sign out (Administrator)
@@ -702,6 +772,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      className="mt-3 flex w-full items-center justify-center rounded-xl bg-red-50/80 px-3 py-2 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70"
+                    >
+                      Sign out
+                    </button>
                   </>
                 )}
               </div>
@@ -710,9 +787,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </AnimatePresence>
 
-      {/* Global Overlays */}
-      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
-      <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
+      {/* Global Overlays (code-split & loaded lazily on first open) */}
+      {cmdLoaded ? <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} /> : null}
+      {notifLoaded ? <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} /> : null}
       <PageCoachmark />
     </div>
   )

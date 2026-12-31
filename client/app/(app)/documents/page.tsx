@@ -1,13 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { PlusInlinePrompt } from '@/components/ui/plus-inline-prompt'
 import { Spinner } from '@/components/ui/spinner'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { getPlanLimits } from '@/lib/entitlements'
+import { getListingHref, getOfferHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import type { DocumentItem, ESignStatus } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
@@ -38,7 +42,16 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function downloadDocumentStub(doc: DocumentItem, propertyAddress?: string) {
+function downloadDocumentFile(doc: DocumentItem, propertyAddress?: string) {
+  if (doc.fileUrl) {
+    const a = document.createElement('a')
+    a.href = doc.fileUrl
+    a.download = doc.fileName
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    return
+  }
   const summary = [
     `HOUSEIWANT Document Record`,
     `Title: ${doc.title}`,
@@ -47,7 +60,7 @@ function downloadDocumentStub(doc: DocumentItem, propertyAddress?: string) {
     `Property: ${propertyAddress ?? 'General / Account'}`,
     `Version: v${doc.version}`,
     `Uploaded by: ${doc.uploadedBy} (${doc.uploadedAt})`,
-    `E-signature status: ${doc.eSignStatus}`,
+    `E-signature status: ${doc.eSignStatus}${doc.signedBy ? ` by ${doc.signedBy} (${doc.signedAt})` : ''}`,
     `Access: ${doc.partyOnly ? 'Transaction parties only' : 'Private to your account'}`,
     `Retention: ${doc.retentionNotice}`,
   ].join('\n')
@@ -63,35 +76,90 @@ function downloadDocumentStub(doc: DocumentItem, propertyAddress?: string) {
   URL.revokeObjectURL(url)
 }
 
-export default function DocumentsPage() {
-  const { user, listings, documents, addDocument, requestESignature, deleteDocument } =
-    useHouseIWant()
+function DocumentsContent() {
+  const searchParams = useSearchParams()
+  const {
+    user,
+    listings,
+    transactions,
+    documents,
+    addDocument,
+    requestESignature,
+    signDocument,
+    deleteDocument,
+  } = useHouseIWant()
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | DocumentItem['category']>('all')
-  const [propertyFilter, setPropertyFilter] = useState<string>('all')
+  const [propertyFilter, setPropertyFilter] = useState<string>(
+    () => searchParams.get('listingId') || 'all',
+  )
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [previewDocId, setPreviewDocId] = useState<string | null>(
+    () => searchParams.get('doc') || null,
+  )
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<DocumentItem | null>(null)
   const [pendingESign, setPendingESign] = useState<DocumentItem | null>(null)
+  const [plusPrompt, setPlusPrompt] = useState<{ title: string; description: string } | null>(null)
+
+  const currency = user.currency ?? 'USD'
+  const limits = getPlanLimits(user)
+  const atDocLimit = documents.length >= limits.maxDocuments
 
   // Upload form state
   const fileRef = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<DocumentItem['category']>('Offer / Contract')
-  const [listingId, setListingId] = useState<string>(listings[0]?.id ?? '')
+  const [listingId, setListingId] = useState<string>(
+    () => searchParams.get('listingId') || listings[0]?.id || '',
+  )
+  const [transactionId, setTransactionId] = useState<string>(
+    () => searchParams.get('transactionId') || '',
+  )
   const [partyOnly, setPartyOnly] = useState(true)
-  const [selectedFile, setSelectedFile] = useState<{ name: string; size: string } | null>(null)
+  const [selectedFile, setSelectedFile] = useState<{
+    name: string
+    size: string
+    fileUrl?: string
+  } | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
 
+  const previewDoc = useMemo(
+    () => (previewDocId ? documents.find((d) => d.id === previewDocId) ?? null : null),
+    [documents, previewDocId],
+  )
+
   useEffect(() => {
-    if (!uploadOpen) return
+    const docParam = searchParams.get('doc')
+    if (docParam) setPreviewDocId(docParam)
+    const listingParam = searchParams.get('listingId')
+    if (listingParam) {
+      setPropertyFilter(listingParam)
+      setListingId(listingParam)
+    }
+    const txParam = searchParams.get('transactionId')
+    if (txParam) setTransactionId(txParam)
+  }, [searchParams])
+
+  // Auto-mark 'sent' document as 'viewed' when opened in Document Viewer
+  useEffect(() => {
+    if (previewDoc && previewDoc.eSignStatus === 'sent') {
+      signDocument(previewDoc.id, 'viewed')
+    }
+  }, [previewDoc, signDocument])
+
+  useEffect(() => {
+    if (!uploadOpen && !previewDocId) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setUploadOpen(false)
+      if (e.key === 'Escape') {
+        setUploadOpen(false)
+        setPreviewDocId(null)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [uploadOpen])
+  }, [uploadOpen, previewDocId])
 
   const referencedListings = useMemo(() => {
     const ids = new Set(documents.map((d) => d.listingId).filter(Boolean) as string[])
@@ -122,7 +190,21 @@ export default function DocumentsPage() {
       return
     }
     haptic.tap()
-    setSelectedFile({ name: file.name, size: formatBytes(file.size) })
+    const sizeLabel = formatBytes(file.size)
+    // Keep inline dataURL preview for compact files (<= 1.5 MB)
+    if (file.size <= 1.5 * 1024 * 1024) {
+      const reader = new FileReader()
+      reader.onload = () => {
+        setSelectedFile({
+          name: file.name,
+          size: sizeLabel,
+          fileUrl: typeof reader.result === 'string' ? reader.result : undefined,
+        })
+      }
+      reader.readAsDataURL(file)
+    } else {
+      setSelectedFile({ name: file.name, size: sizeLabel, fileUrl: URL.createObjectURL(file) })
+    }
     if (!title.trim()) {
       setTitle(file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '))
     }
@@ -137,13 +219,15 @@ export default function DocumentsPage() {
     }
     haptic.step()
     setUploading(true)
-    await new Promise((res) => window.setTimeout(res, 280))
+    await new Promise((res) => window.setTimeout(res, 240))
     addDocument({
       title: title.trim(),
       category,
       listingId: listingId || undefined,
+      transactionId: transactionId || undefined,
       fileName: selectedFile.name,
       fileSize: selectedFile.size,
+      fileUrl: selectedFile.fileUrl,
       uploadedBy: user.name,
       eSignStatus: 'not_requested',
       partyOnly,
@@ -160,7 +244,7 @@ export default function DocumentsPage() {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-6">
         <div>
@@ -177,6 +261,14 @@ export default function DocumentsPage() {
             variant="accent"
             onClick={() => {
               haptic.tap()
+              if (atDocLimit) {
+                setPlusPrompt({
+                  title: `Document vault limit reached (${limits.maxDocuments} on Free)`,
+                  description:
+                    'Free includes up to 3 stored transaction files. Upgrade to Plus for unlimited document storage and e-signature requests.',
+                })
+                return
+              }
               setUploadOpen(true)
             }}
           >
@@ -184,6 +276,16 @@ export default function DocumentsPage() {
           </LiquidMetalButton>
         </div>
       </div>
+
+      {plusPrompt && (
+        <PlusInlinePrompt
+          className="mt-4"
+          title={plusPrompt.title}
+          description={plusPrompt.description}
+          currency={currency}
+          onDismiss={() => setPlusPrompt(null)}
+        />
+      )}
 
       {/* Filters: Property + Category */}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -315,11 +417,20 @@ export default function DocumentsPage() {
                     </span>
                     {listing && (
                       <Link
-                        href={`/listing/${listing.id}`}
+                        href={getListingHref(listing.id, { status: listing.status })}
                         onClick={() => haptic.tap()}
                         className="link-fill font-medium text-[#1f74d1]"
                       >
                         {listing.address}
+                      </Link>
+                    )}
+                    {doc.transactionId && (
+                      <Link
+                        href={getOfferHref(doc.transactionId)}
+                        onClick={() => haptic.tap()}
+                        className="link-fill font-medium text-[#1f74d1]"
+                      >
+                        Linked deal →
                       </Link>
                     )}
                     <span className="inline-flex items-center gap-1" title="Access control">
@@ -334,7 +445,22 @@ export default function DocumentsPage() {
 
                 {/* Action strip + retention notice */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <motion.button
+                      type="button"
+                      whileHover={{ y: -1 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => {
+                        haptic.tap()
+                        setPreviewDocId(doc.id)
+                      }}
+                      className="rounded-full bg-white px-3 py-1 text-xs font-medium text-foreground/80 ring-1 ring-black/[0.09] transition-colors hover:border-[#62B2FE]/50 hover:text-[#1f74d1]"
+                    >
+                      {doc.eSignStatus === 'sent' || doc.eSignStatus === 'viewed'
+                        ? 'Review & sign'
+                        : 'Preview'}
+                    </motion.button>
+
                     {doc.eSignStatus === 'not_requested' && (
                       <motion.button
                         type="button"
@@ -343,11 +469,19 @@ export default function DocumentsPage() {
                         transition={SPRING}
                         onClick={() => {
                           haptic.tap()
+                          if (!limits.allowESign) {
+                            setPlusPrompt({
+                              title: 'E-signature requests unlock with Plus',
+                              description:
+                                'Manual file sharing stays free forever. Upgrade to Plus to send one-click e-signature requests and track signing status.',
+                            })
+                            return
+                          }
                           setPendingESign(doc)
                         }}
                         className="rounded-full bg-[#EAF4FF] px-3 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/35 transition-colors hover:bg-[#dceeff]"
                       >
-                        Request e-sign
+                        Request e-sign{!limits.allowESign ? ' ✦' : ''}
                       </motion.button>
                     )}
                     <span className="text-[11px] text-muted-foreground">{doc.retentionNotice}</span>
@@ -361,7 +495,7 @@ export default function DocumentsPage() {
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
                         haptic.tap()
-                        downloadDocumentStub(doc, listing?.address)
+                        downloadDocumentFile(doc, listing?.address)
                       }}
                       title="Download document"
                       aria-label={`Download ${doc.title}`}
@@ -600,6 +734,30 @@ export default function DocumentsPage() {
                   </div>
                 </div>
 
+                {transactions.length > 0 && (
+                  <div>
+                    <label className="text-xs font-medium text-foreground/80">
+                      Link to offer / application{' '}
+                      <span className="font-normal text-muted-foreground">(optional)</span>
+                    </label>
+                    <select
+                      value={transactionId}
+                      onChange={(e) => setTransactionId(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-black/[0.09] bg-[#fafaf8] px-3 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] focus:bg-white sm:text-sm"
+                    >
+                      <option value="">Not linked to a specific deal</option>
+                      {transactions.map((tx) => {
+                        const txListing = listings.find((l) => l.id === tx.listingId)
+                        return (
+                          <option key={tx.id} value={tx.id}>
+                            {txListing?.address ?? tx.counterpartyName} ({tx.kind.replace('_', ' ')})
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </div>
+                )}
+
                 <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-muted-foreground">
                   <input
                     type="checkbox"
@@ -637,6 +795,139 @@ export default function DocumentsPage() {
         )}
       </AnimatePresence>
 
+      {/* Document Viewer & Closed-Loop E-Signature Modal */}
+      <AnimatePresence>
+        {previewDoc && (
+          <div
+            className="fixed inset-0 z-[88] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview ${previewDoc.title}`}
+          >
+            <motion.button
+              type="button"
+              aria-label="Close document viewer"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setPreviewDocId(null)}
+              className="fixed inset-0 bg-foreground/25 backdrop-blur-[2px]"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              className="relative z-10 w-full max-w-lg rounded-3xl border border-black/[0.08] bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span
+                    className={cn(
+                      'inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium',
+                      ESIGN_META[previewDoc.eSignStatus].cls,
+                    )}
+                  >
+                    {ESIGN_META[previewDoc.eSignStatus].label}
+                  </span>
+                  <h3 className="mt-2 text-lg font-medium text-foreground">{previewDoc.title}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    {previewDoc.fileName} · {previewDoc.fileSize} · v{previewDoc.version}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDocId(null)}
+                  aria-label="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-black/[0.04]"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-black/[0.07] bg-[#fafaf8] p-4 text-xs leading-relaxed text-muted-foreground">
+                {previewDoc.fileUrl && previewDoc.fileUrl.startsWith('data:image/') ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={previewDoc.fileUrl}
+                    alt={previewDoc.title}
+                    className="max-h-64 w-full rounded-xl object-contain"
+                  />
+                ) : (
+                  <>
+                    <p className="font-medium text-foreground">Verified Document Record</p>
+                    <p className="mt-1.5">
+                      Category: <span className="text-foreground">{previewDoc.category}</span>
+                    </p>
+                    <p>
+                      Uploaded by <span className="text-foreground">{previewDoc.uploadedBy}</span> (
+                      {previewDoc.uploadedAt})
+                    </p>
+                    {previewDoc.signedBy && (
+                      <p className="mt-1 font-medium text-emerald-700">
+                        Digitally signed by {previewDoc.signedBy} ({previewDoc.signedAt})
+                      </p>
+                    )}
+                    <p className="mt-2 text-[11px]">{previewDoc.retentionNotice}</p>
+                  </>
+                )}
+              </div>
+
+              <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+                Layer 2 e-signature status is coordinated for convenience and does not replace wet-ink notarisation or statutory land registry execution where required.
+              </p>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.tap()
+                    const linked = listings.find((l) => l.id === previewDoc.listingId)
+                    downloadDocumentFile(previewDoc, linked?.address)
+                  }}
+                  className="rounded-full bg-white px-4 py-2 text-xs font-medium text-foreground ring-1 ring-black/[0.09] hover:text-[#1f74d1]"
+                >
+                  Download file
+                </button>
+
+                <div className="flex items-center gap-2">
+                  {previewDoc.eSignStatus === 'not_requested' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.tap()
+                        requestESignature(previewDoc.id)
+                      }}
+                      className="rounded-full bg-[#EAF4FF] px-4 py-2 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40"
+                    >
+                      Request e-sign
+                    </button>
+                  )}
+                  {(previewDoc.eSignStatus === 'sent' || previewDoc.eSignStatus === 'viewed') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.success()
+                        signDocument(previewDoc.id, 'signed')
+                      }}
+                      className="rounded-full bg-[#1f74d1] px-5 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#1965ba]"
+                    >
+                      Sign document ✓
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDocId(null)}
+                    className="rounded-full bg-black/[0.05] px-4 py-2 text-xs font-medium text-foreground/80"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Confirm E-Sign Request */}
       <ConfirmModal
         open={Boolean(pendingESign)}
@@ -664,6 +955,14 @@ export default function DocumentsPage() {
           setPendingDelete(null)
         }}
       />
-    </AppShell>
+    </>
+  )
+}
+
+export default function DocumentsPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <DocumentsContent />
+    </Suspense>
   )
 }

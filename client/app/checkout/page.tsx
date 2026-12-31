@@ -8,9 +8,10 @@ import { BrandName, Logo } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, apiFetch } from '@/lib/api/client'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
+import type { UserProfile } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 const PLANS = {
@@ -29,7 +30,7 @@ const SPRING = { type: 'spring' as const, stiffness: 460, damping: 28 }
 function CheckoutContent() {
   const router = useRouter()
   const params = useSearchParams()
-  const { user, updateUser } = useHouseIWant()
+  const { user, applyAuthSession } = useHouseIWant()
 
   const initialBilling = params.get('billing') === 'monthly' ? 'monthly' : 'yearly'
   const initialCurrency = params.get('currency') === 'NGN' ? 'NGN' : 'USD'
@@ -62,35 +63,38 @@ function CheckoutContent() {
     }
     haptic.step()
     setPaying(true)
+    const renewalDate = new Date()
+    if (billing === 'yearly') {
+      renewalDate.setFullYear(renewalDate.getFullYear() + 1)
+    } else {
+      renewalDate.setMonth(renewalDate.getMonth() + 1)
+    }
+    const renewsAt = renewalDate.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
     try {
-      await apiFetch('/api/billing/subscribe', {
-        method: 'POST',
-        body: JSON.stringify({ plan: 'plus', billing, currency }),
-      })
-    } catch {
-      // Fallback cleanly in client state
-    } finally {
-      const renewalDate = new Date()
-      if (billing === 'yearly') {
-        renewalDate.setFullYear(renewalDate.getFullYear() + 1)
-      } else {
-        renewalDate.setMonth(renewalDate.getMonth() + 1)
-      }
-      const renewsAt = renewalDate.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      })
-      updateUser({
-        currency,
-        subscription: {
-          plan: 'plus',
-          billing,
-          status: 'active',
-          renewsAt,
-          cancelAtPeriodEnd: false,
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile; subscription?: UserProfile['subscription'] }>(
+        '/api/billing/subscribe',
+        {
+          method: 'POST',
+          body: JSON.stringify({ plan: 'plus', billing, currency, renewsAt }),
         },
-      })
+      )
+      await applyAuthSession(
+        res.user ?? {
+          ...user,
+          currency,
+          subscription: res.subscription ?? {
+            plan: 'plus',
+            billing,
+            status: 'active',
+            renewsAt,
+            cancelAtPeriodEnd: false,
+          },
+        },
+      )
       setPaying(false)
       haptic.success()
       setReceipt({
@@ -99,26 +103,42 @@ function CheckoutContent() {
         amount: activePricing.total,
         cycle: billing,
       })
+    } catch (err) {
+      setPaying(false)
+      haptic.error()
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Payment could not be completed right now. Please try again.',
+      )
     }
   }
 
   const handleChooseFree = async () => {
     haptic.tap()
     setSkipping(true)
+    setError('')
     try {
-      await apiFetch('/api/billing/subscribe', {
-        method: 'POST',
-        body: JSON.stringify({ plan: 'free', currency }),
-      })
-    } catch {
-      // Fallback cleanly
-    } finally {
-      updateUser({
-        currency,
-        subscription: { plan: 'free', status: 'active' },
-      })
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile; subscription?: UserProfile['subscription'] }>(
+        '/api/billing/subscribe',
+        {
+          method: 'POST',
+          body: JSON.stringify({ plan: 'free', currency }),
+        },
+      )
+      await applyAuthSession(
+        res.user ?? {
+          ...user,
+          currency,
+          subscription: res.subscription ?? { plan: 'free', status: 'active' },
+        },
+      )
       setSkipping(false)
       router.push(user.hasCompletedOnboarding ? '/dashboard' : '/onboarding')
+    } catch (err) {
+      setSkipping(false)
+      haptic.error()
+      setError(err instanceof ApiError ? err.message : 'Unable to update plan right now.')
     }
   }
 
@@ -318,14 +338,14 @@ function CheckoutContent() {
             <p className="mt-1 text-xs text-muted-foreground">{activePricing.total}</p>
 
             <ul className="mt-6 space-y-2.5 border-t border-black/[0.06] pt-5 text-xs text-foreground/80">
-              <li>· Priority instant alerts & unlimited saved searches</li>
-              <li>· Side-by-side home comparison & shared shortlists</li>
-              <li>· Versioned offer tracking & Document Centre e-sign status</li>
-              <li>· Walkthrough video hosting & seller analytics</li>
+              <li>· Unlimited saved searches & real-time Instant alerts</li>
+              <li>· Unlimited collections & 4-home side-by-side comparison</li>
+              <li>· Unlimited Document Centre vault & one-click e-signature requests</li>
+              <li>· Unlimited active listings, priority search placement & full analytics</li>
             </ul>
 
             <p className="mt-6 border-t border-black/[0.06] pt-4 text-[11px] leading-relaxed text-muted-foreground">
-              No hidden fees. Cancel or downgrade to Free anytime from Account Settings.
+              No hidden fees. Cancel auto-renewal anytime from Account Settings — Plus stays active until your period ends.
             </p>
           </aside>
         </div>

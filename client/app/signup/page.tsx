@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -10,15 +10,25 @@ import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, apiFetch } from '@/lib/api/client'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
-import type { PersonaRole } from '@/lib/data/types'
+import type { PersonaRole, UserProfile } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 const INTENTS: { id: PersonaRole; label: string; caption: string }[] = [
   { id: 'buyer', label: 'Buy', caption: 'Search verified homes, schedule tours, and track every offer.' },
   { id: 'renter', label: 'Rent', caption: 'Tour virtually and send one reusable rental application.' },
   { id: 'seller', label: 'Sell / List', caption: 'Publish your property, set viewing windows, and manage inquiries.' },
+]
+
+const COUNTRY_CODES: { code: string; dial: string; label: string; currency: 'NGN' | 'USD' }[] = [
+  { code: 'NG', dial: '+234', label: '🇳🇬 +234 (NG)', currency: 'NGN' },
+  { code: 'US', dial: '+1', label: '🇺🇸 +1 (US)', currency: 'USD' },
+  { code: 'GB', dial: '+44', label: '🇬🇧 +44 (UK)', currency: 'USD' },
+  { code: 'CA', dial: '+1', label: '🇨🇦 +1 (CA)', currency: 'USD' },
+  { code: 'GH', dial: '+233', label: '🇬🇭 +233 (GH)', currency: 'USD' },
+  { code: 'KE', dial: '+254', label: '🇰🇪 +254 (KE)', currency: 'USD' },
+  { code: 'ZA', dial: '+27', label: '🇿🇦 +27 (ZA)', currency: 'USD' },
 ]
 
 function triggerHaptic(ms = 8) {
@@ -43,48 +53,65 @@ function EyeIcon({ visible }: { visible: boolean }) {
 function SignupFormContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { user, updateUser } = useHouseIWant()
+  const { hydrated, isAuthenticated, user, applyAuthSession } = useHouseIWant()
 
   const plan = searchParams.get('plan')
   const billing = searchParams.get('billing') || 'yearly'
-  const currency = searchParams.get('currency') === 'NGN' ? 'NGN' : 'USD'
+  const explicitCurrency = searchParams.get('currency')
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
+  const [countryCode, setCountryCode] = useState(explicitCurrency === 'USD' ? 'US' : 'NG')
+  const [phoneLocal, setPhoneLocal] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [intent, setIntent] = useState<PersonaRole>('buyer')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
+  // Redirect already-authenticated & verified users away from signup
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || submitting) return
+    if (!user.verifications.email) {
+      router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
+      return
+    }
+    if (plan === 'plus' && !user.isAdmin) {
+      router.replace(`/checkout?billing=${encodeURIComponent(billing)}&currency=${encodeURIComponent(explicitCurrency || user.currency || 'NGN')}`)
+      return
+    }
+    router.replace(user.isAdmin ? '/admin' : user.hasCompletedOnboarding === false ? '/onboarding' : '/dashboard')
+  }, [hydrated, isAuthenticated, submitting, user.verifications.email, user.email, user.isAdmin, user.hasCompletedOnboarding, user.currency, plan, billing, explicitCurrency, router])
+
+  const activeCountry = COUNTRY_CODES.find((c) => c.code === countryCode) ?? COUNTRY_CODES[0]
+  const currency: 'USD' | 'NGN' = activeCountry.currency
   const activeIntent = INTENTS.find((i) => i.id === intent) ?? INTENTS[0]
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!name.trim() || !email.trim() || password.length < 6) {
-      setError('Please enter your name, a valid email, and a password of at least 6 characters.')
+    const digitsOnly = phoneLocal.replace(/\D/g, '')
+    if (!name.trim() || !email.trim() || digitsOnly.length < 7 || password.length < 6) {
+      setError('Enter your name, email, valid phone number, and a password of at least 6 characters.')
       return
     }
 
     setSubmitting(true)
     const cleanEmail = email.trim()
-    const payload = {
-      name: name.trim(),
-      email: cleanEmail,
-      persona: intent,
-      hasCompletedOnboarding: false,
-      verifications: { ...user.verifications, email: false },
-    }
+    const fullPhone = `${activeCountry.dial} ${phoneLocal.trim()}`
     try {
-      await apiFetch('/api/auth/signup', {
+      const res = await apiFetch<{ ok: boolean; user: UserProfile }>('/api/auth/signup', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: cleanEmail,
+          phone: fullPhone,
+          password,
+          persona: intent,
+          currency,
+        }),
       })
-    } catch {
-      // Keep demo flow smooth if service workers are unavailable on non-HTTPS LAN IP
-    } finally {
-      updateUser({ ...payload, currency })
+      await applyAuthSession(res.user)
       setSubmitting(false)
       const nextParams = new URLSearchParams({ email: cleanEmail })
       if (plan === 'plus') {
@@ -93,6 +120,13 @@ function SignupFormContent() {
         nextParams.set('currency', currency)
       }
       router.push(`/verify-email?${nextParams.toString()}`)
+    } catch (err) {
+      setSubmitting(false)
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to create your account right now. Please try again.',
+      )
     }
   }
 
@@ -201,9 +235,43 @@ function SignupFormContent() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="maya@example.com"
-                  className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-base text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </label>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground/80">Phone number</span>
+                  <span className="text-[11px] font-medium text-[#1f74d1]">
+                    Prices in {currency === 'NGN' ? '₦ NGN' : '$ USD'}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex gap-2">
+                  <select
+                    aria-label="Country code"
+                    value={countryCode}
+                    onChange={(e) => {
+                      triggerHaptic(6)
+                      setCountryCode(e.target.value)
+                    }}
+                    className="w-[126px] shrink-0 rounded-2xl border border-black/[0.09] bg-white/90 px-2.5 py-3 text-base text-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-xs"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    required
+                    value={phoneLocal}
+                    onChange={(e) => setPhoneLocal(e.target.value)}
+                    placeholder={countryCode === 'NG' ? '803 123 4567' : '503 555 0148'}
+                    className="min-w-0 flex-1 rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-base text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
+                  />
+                </div>
+              </div>
 
               <label className="block">
                 <span className="text-xs font-medium text-foreground/80">Password</span>

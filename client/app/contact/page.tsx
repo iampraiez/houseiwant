@@ -5,6 +5,7 @@ import { motion } from 'motion/react'
 import { EditorialPage } from '@/components/landing/editorial-page'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
+import { ApiError, apiFetch } from '@/lib/api/client'
 import { haptic } from '@/lib/haptics'
 
 export default function ContactPage() {
@@ -13,20 +14,40 @@ export default function ContactPage() {
   const [topic, setTopic] = useState('General inquiry')
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
   const [sent, setSent] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setError('')
     if (!name.trim() || !email.trim() || !message.trim()) {
       haptic.error()
       return
     }
     haptic.step()
     setSubmitting(true)
-    await new Promise((r) => window.setTimeout(r, 450))
-    setSubmitting(false)
-    setSent(true)
-    haptic.success()
+    try {
+      await apiFetch('/api/contact', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          topic,
+          message: message.trim(),
+        }),
+      })
+      setSubmitting(false)
+      setSent(true)
+      haptic.success()
+    } catch (err) {
+      setSubmitting(false)
+      haptic.error()
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to send your message right now. Please try again.',
+      )
+    }
   }
 
   return (
@@ -99,6 +120,12 @@ export default function ContactPage() {
               className="mt-1.5 w-full rounded-xl border border-black/[0.09] bg-white px-3.5 py-2.5 text-sm text-foreground focus:border-[#62B2FE] focus:outline-none"
             />
           </label>
+
+          {error && (
+            <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              {error}
+            </p>
+          )}
 
           <div className="pt-1">
             <LiquidMetalButton type="submit" variant="accent" disabled={submitting}>

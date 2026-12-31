@@ -9,7 +9,7 @@ import heroHome from '@/public/images/hero-home-day.png'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
 import { haptic } from '@/lib/haptics'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, IS_API_MOCKING, apiFetch } from '@/lib/api/client'
 import { cn } from '@/lib/utils'
 
 function EyeIcon({ visible }: { visible: boolean }) {
@@ -29,7 +29,7 @@ function ResetPasswordForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const token = searchParams.get('token') ?? 'hiw-reset-2026'
+  const token = searchParams.get('token') ?? (IS_API_MOCKING ? 'hiw-reset-2026' : '')
   const email = searchParams.get('email')
 
   const [password, setPassword] = useState('')
@@ -54,6 +54,11 @@ function ResetPasswordForm() {
       return
     }
 
+    if (!token) {
+      haptic.error()
+      setError('This reset link is invalid or expired. Request a fresh link.')
+      return
+    }
     haptic.step()
     setSubmitting(true)
     try {
@@ -61,13 +66,18 @@ function ResetPasswordForm() {
         method: 'POST',
         body: JSON.stringify({ token, password }),
       })
-    } catch {
-      // Keep demo flow smooth
-    } finally {
       setSubmitting(false)
       setDone(true)
       haptic.success()
       window.setTimeout(() => router.push('/login'), 900)
+    } catch (err) {
+      setSubmitting(false)
+      haptic.error()
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to update your password right now. Please try again.',
+      )
     }
   }
 

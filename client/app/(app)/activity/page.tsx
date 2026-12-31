@@ -5,12 +5,12 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useSearchParams } from 'next/navigation'
 import { motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
+import { getOfferHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import type { TransactionItem, TransactionKind, TransactionStatus } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
@@ -173,7 +173,7 @@ function ActivityContent() {
   const attentionCount = transactions.filter((t) => t.status === 'countered').length
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-6">
         <div>
@@ -381,14 +381,14 @@ function ActivityContent() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Link
-                    href={`/offer/${selectedTx.id}`}
+                    href={getOfferHref(selectedTx.id)}
                     onClick={() => haptic.tap()}
                     className="rounded-full bg-[#EAF4FF] px-4 py-2 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/45 transition-colors hover:bg-[#dceeff]"
                   >
                     Open full {selectedTx.kind === 'rental_application' ? 'application' : 'offer'} →
                   </Link>
                   <Link
-                    href="/messages"
+                    href={`/messages?${selectedTx.conversationId ? `conversationId=${encodeURIComponent(selectedTx.conversationId)}` : `listingId=${encodeURIComponent(selectedTx.listingId)}`}`}
                     onClick={() => haptic.tap()}
                     title="Open messages"
                     aria-label="Open messages"
@@ -399,7 +399,7 @@ function ActivityContent() {
                     </svg>
                   </Link>
                   <Link
-                    href="/documents"
+                    href={`/documents?listingId=${encodeURIComponent(selectedTx.listingId)}&transactionId=${encodeURIComponent(selectedTx.id)}`}
                     onClick={() => haptic.tap()}
                     title="Open documents"
                     aria-label="Open documents"
@@ -660,7 +660,7 @@ function ActivityContent() {
           setPendingConfirm(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }
 
@@ -668,9 +668,9 @@ export default function ActivityPage() {
   return (
     <Suspense
       fallback={
-        <AppShell>
+        <>
           <PageSkeleton variant="split" />
-        </AppShell>
+        </>
       }
     >
       <ActivityContent />

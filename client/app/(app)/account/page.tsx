@@ -1,14 +1,17 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { resetAllCoachmarks } from '@/components/app/page-coachmark'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleSwitch } from '@/components/ui/toggle-switch'
 import { UserAvatar } from '@/components/ui/user-avatar'
+import { ApiError, IS_API_MOCKING, apiFetch } from '@/lib/api/client'
+import { resizeImageToDataUrl } from '@/lib/image-resize'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
 import { validateImageFile } from '@/lib/security'
@@ -125,7 +128,9 @@ function AuthenticatorQrGraphic() {
   )
 }
 
-export default function AccountPage() {
+function AccountContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
   const {
     user,
     savedIds,
@@ -133,30 +138,62 @@ export default function AccountPage() {
     savedSearches,
     tours,
     transactions,
+    applyAuthSession,
+    logout,
+    deleteAccount,
     updateUser,
+    uploadAvatar,
     deleteSavedSearch,
   } = useHouseIWant()
 
-  const [activeSection, setActiveSection] = useState<SectionId>('profile')
+  const initialTab = searchParams.get('tab') as SectionId | null
+  const [activeSection, setActiveSection] = useState<SectionId>(
+    initialTab && SECTIONS.some((s) => s.id === initialTab) ? initialTab : 'profile',
+  )
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab') as SectionId | null
+    if (tabParam && SECTIONS.some((s) => s.id === tabParam)) {
+      setActiveSection(tabParam)
+    }
+  }, [searchParams])
 
   // Inline auto-saved fields (only editable when not locked)
   const [nameInput, setNameInput] = useState(user.name)
-  const [phoneInput, setPhoneInput] = useState(user.phone)
   const [locationInput, setLocationInput] = useState(user.location)
   const [savedField, setSavedField] = useState<string | null>(null)
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [downgradeConfirmOpen, setDowngradeConfirmOpen] = useState(false)
-  const [deletionRequested, setDeletionRequested] = useState(false)
+  const [deletingAccount, setDeletingAccount] = useState(false)
   const [exportDone, setExportDone] = useState(false)
   const [hintsReset, setHintsReset] = useState(false)
   const [avatarError, setAvatarError] = useState<string | null>(null)
   const avatarInputRef = useRef<HTMLInputElement>(null)
 
+  // Phone SMS OTP Verification Modal state
+  const [phoneModalOpen, setPhoneModalOpen] = useState(false)
+  const [phoneStep, setPhoneStep] = useState<'enter' | 'otp'>('enter')
+  const [phoneDraft, setPhoneDraft] = useState(user.phone || '')
+  const [phoneCode, setPhoneCode] = useState('')
+  const [phoneBusy, setPhoneBusy] = useState(false)
+  const [phoneError, setPhoneError] = useState<string | null>(null)
+
+  // Layer 2 Identity (KYC) Verification Modal state
+  const [kycModalOpen, setKycModalOpen] = useState(false)
+  const [kycIdType, setKycIdType] = useState<'nin' | 'passport' | 'drivers_license'>('nin')
+  const [kycIdNumber, setKycIdNumber] = useState('')
+  const [kycLegalName, setKycLegalName] = useState(user.name)
+  const [kycFileName, setKycFileName] = useState('')
+  const [kycBusy, setKycBusy] = useState(false)
+  const [kycError, setKycError] = useState<string | null>(null)
+
   // 2FA (MFA) Setup & Disable flow state
   const [mfaSetupOpen, setMfaSetupOpen] = useState(false)
   const [mfaDisableConfirm, setMfaDisableConfirm] = useState(false)
   const [mfaStep, setMfaStep] = useState<1 | 2 | 3>(1)
+  const [mfaSecret, setMfaSecret] = useState(MFA_SECRET)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>(RECOVERY_CODES)
   const [secretCopied, setSecretCopied] = useState(false)
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', ''])
   const [otpError, setOtpError] = useState<string | null>(null)
@@ -165,17 +202,21 @@ export default function AccountPage() {
   const otpRefs = useRef<(HTMLInputElement | null)[]>([])
 
   const nameLocked = user.verifications.identity === 'verified'
-  const phoneLocked = Boolean(user.phone.trim())
+  const phoneLocked = Boolean(user.phone.trim() && user.verifications.phone)
   const currency = user.currency ?? 'USD'
 
   useEffect(() => {
-    if (!mfaSetupOpen) return
+    if (!mfaSetupOpen && !phoneModalOpen && !kycModalOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMfaSetupOpen(false)
+      if (e.key === 'Escape') {
+        setMfaSetupOpen(false)
+        setPhoneModalOpen(false)
+        setKycModalOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mfaSetupOpen])
+  }, [mfaSetupOpen, phoneModalOpen, kycModalOpen])
 
   const flashSaved = (key: string) => {
     haptic.success()
@@ -198,20 +239,117 @@ export default function AccountPage() {
     flashSaved('name')
   }
 
-  const commitPhoneOnce = () => {
-    if (phoneLocked) return
-    const trimmed = phoneInput.trim()
-    if (!trimmed) return
-    updateUser({ phone: trimmed })
-    flashSaved('phone')
+  const openPhoneVerification = () => {
+    haptic.tap()
+    setPhoneDraft(user.phone || '')
+    setPhoneCode('')
+    setPhoneError(null)
+    setPhoneStep('enter')
+    setPhoneModalOpen(true)
   }
 
-  const handleMfaToggle = (next: boolean) => {
+  const handleSendPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPhoneError(null)
+    if (!phoneDraft.trim()) {
+      haptic.error()
+      setPhoneError('Enter your phone number including country code (e.g. +234 or +1).')
+      return
+    }
+    haptic.step()
+    setPhoneBusy(true)
+    try {
+      await apiFetch('/api/auth/phone/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({ phone: phoneDraft.trim() }),
+      })
+      setPhoneBusy(false)
+      setPhoneStep('otp')
+      haptic.success()
+    } catch (err) {
+      setPhoneBusy(false)
+      haptic.error()
+      setPhoneError(err instanceof ApiError ? err.message : 'Unable to send SMS code right now.')
+    }
+  }
+
+  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPhoneError(null)
+    if (phoneCode.replace(/\D/g, '').length < 6) {
+      haptic.error()
+      setPhoneError('Enter the 6-digit SMS code.')
+      return
+    }
+    haptic.step()
+    setPhoneBusy(true)
+    try {
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile }>('/api/auth/phone/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({ phone: phoneDraft.trim(), code: phoneCode.trim() }),
+      })
+      if (res.user) {
+        await applyAuthSession(res.user)
+      }
+      setPhoneBusy(false)
+      setPhoneModalOpen(false)
+      flashSaved('phone')
+    } catch (err) {
+      setPhoneBusy(false)
+      haptic.error()
+      setPhoneCode('')
+      setPhoneError(err instanceof ApiError ? err.message : 'Unable to verify SMS code.')
+    }
+  }
+
+  const handleSubmitKyc = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setKycError(null)
+    if (!kycLegalName.trim() || kycIdNumber.trim().length < 5 || !kycFileName) {
+      haptic.error()
+      setKycError('Confirm your legal full name, enter your ID number, and attach your ID photo.')
+      return
+    }
+    haptic.step()
+    setKycBusy(true)
+    try {
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile }>('/api/kyc/submit', {
+        method: 'POST',
+        body: JSON.stringify({
+          idType: kycIdType,
+          idNumber: kycIdNumber.trim(),
+          legalName: kycLegalName.trim(),
+          fileName: kycFileName,
+        }),
+      })
+      if (res.user) {
+        await applyAuthSession(res.user)
+      }
+      setKycBusy(false)
+      setKycModalOpen(false)
+      haptic.success()
+    } catch (err) {
+      setKycBusy(false)
+      haptic.error()
+      setKycError(err instanceof ApiError ? err.message : 'Unable to submit KYC verification.')
+    }
+  }
+
+  const handleMfaToggle = async (next: boolean) => {
     if (next) {
       setMfaStep(1)
       setOtpDigits(['', '', '', '', '', ''])
       setOtpError(null)
       setMfaSetupOpen(true)
+      try {
+        const res = await apiFetch<{ secret: string; recoveryCodes: string[] }>('/api/auth/2fa/setup', {
+          method: 'POST',
+        })
+        if (res.secret) setMfaSecret(res.secret)
+        if (res.recoveryCodes?.length) setRecoveryCodes(res.recoveryCodes)
+      } catch {
+        // Keep fallback secret for QR display if offline
+      }
     } else {
       setMfaDisableConfirm(true)
     }
@@ -250,16 +388,34 @@ export default function AccountPage() {
     }
     haptic.step()
     setOtpVerifying(true)
-    await new Promise((res) => window.setTimeout(res, 380))
-    setOtpVerifying(false)
-    if (code === '000000') {
+    try {
+      const res = await apiFetch<{ ok: boolean; user?: UserProfile; recoveryCodes?: string[] }>(
+        '/api/auth/2fa/verify',
+        {
+          method: 'POST',
+          body: JSON.stringify({ code }),
+        },
+      )
+      if (res.recoveryCodes?.length) setRecoveryCodes(res.recoveryCodes)
+      if (res.user) {
+        await applyAuthSession(res.user)
+      } else {
+        updateUser({ mfaEnabled: true })
+      }
+      setOtpVerifying(false)
+      haptic.success()
+      setMfaStep(3)
+    } catch (err) {
+      setOtpVerifying(false)
       haptic.error()
-      setOtpError('Invalid code — check your authenticator app and try again.')
-      return
+      setOtpDigits(['', '', '', '', '', ''])
+      otpRefs.current[0]?.focus()
+      setOtpError(
+        err instanceof ApiError
+          ? err.message
+          : 'Invalid code — check your authenticator app and try again.',
+      )
     }
-    haptic.success()
-    updateUser({ mfaEnabled: true })
-    setMfaStep(3)
   }
 
   const handleDownloadRecoveryCodes = () => {
@@ -268,7 +424,7 @@ export default function AccountPage() {
       'HOUSEIWANT Two-Factor Authentication Recovery Codes',
       'Keep these single-use codes somewhere safe:',
       '',
-      ...RECOVERY_CODES,
+      ...recoveryCodes,
     ].join('\n')
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -306,7 +462,7 @@ export default function AccountPage() {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header — clean, no redundant global Save button since changes auto-save cleanly */}
       <div className="pb-5">
         <h1 className="text-2xl font-medium tracking-tight text-foreground sm:text-3xl">
@@ -369,7 +525,7 @@ export default function AccountPage() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/avif"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     setAvatarError(null)
                     const file = e.target.files?.[0]
                     e.target.value = ''
@@ -380,14 +536,14 @@ export default function AccountPage() {
                       setAvatarError(err)
                       return
                     }
-                    const reader = new FileReader()
-                    reader.onload = () => {
-                      if (typeof reader.result === 'string') {
-                        haptic.success()
-                        updateUser({ avatarUrl: reader.result })
-                      }
+                    try {
+                      const compactDataUrl = await resizeImageToDataUrl(file, 256, 0.85)
+                      await uploadAvatar(compactDataUrl)
+                      haptic.success()
+                    } catch {
+                      haptic.error()
+                      setAvatarError('Could not process image. Please try another photo.')
                     }
-                    reader.readAsDataURL(file)
                   }}
                 />
                 <motion.button
@@ -415,7 +571,7 @@ export default function AccountPage() {
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
                         haptic.tap()
-                        updateUser({ avatarUrl: undefined })
+                        void uploadAvatar(null)
                       }}
                       title="Remove profile photo"
                       aria-label="Remove profile photo"
@@ -535,12 +691,12 @@ export default function AccountPage() {
                   </p>
                 </div>
 
-                {/* Locked Phone */}
+                {/* Locked Phone (locks permanently only once verified via SMS OTP) */}
                 <div>
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-medium text-foreground/80">Phone number</label>
                     {phoneLocked && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="Permanent once set">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="Verified & permanent">
                         <LockIcon />
                         Permanent
                       </span>
@@ -550,34 +706,29 @@ export default function AccountPage() {
                     <>
                       <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-2.5 text-sm text-foreground/75">
                         <span className="truncate">{user.phone}</span>
-                        {user.verifications.phone && <VerifiedTick title="Phone verified" />}
+                        <VerifiedTick title="Phone verified" />
                       </div>
                       <p className="mt-1 text-[11px] text-muted-foreground">
-                        Cannot be changed once set.
+                        Verified via SMS and permanently locked.
                       </p>
                     </>
                   ) : (
                     <>
-                      <div className="mt-1.5 flex gap-2">
-                        <input
-                          type="tel"
-                          value={phoneInput}
-                          onChange={(e) => setPhoneInput(e.target.value)}
-                          placeholder="+234 ... or +1 ..."
-                          className="flex-1 rounded-xl border border-black/[0.09] bg-white px-3.5 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] sm:text-sm"
-                        />
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-black/[0.09] bg-white px-3.5 py-2 text-sm">
+                        <span className={cn('truncate', user.phone ? 'text-foreground' : 'text-muted-foreground')}>
+                          {user.phone || 'No verified phone number'}
+                        </span>
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.94 }}
-                          disabled={!phoneInput.trim()}
-                          onClick={commitPhoneOnce}
-                          className="rounded-xl bg-[#EAF4FF] px-3.5 text-xs font-medium text-[#1f74d1] disabled:opacity-40"
+                          onClick={openPhoneVerification}
+                          className="shrink-0 rounded-full bg-[#EAF4FF] px-3 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
                         >
-                          Set
+                          {user.phone ? 'Verify via SMS' : 'Add & verify'}
                         </motion.button>
                       </div>
                       <p className="mt-1 text-[11px] text-muted-foreground">
-                        Once set, your phone number is locked permanently.
+                        Verified via 6-digit SMS code, then locked permanently.
                       </p>
                     </>
                   )}
@@ -740,7 +891,12 @@ export default function AccountPage() {
                 {user.verifications.email ? (
                   <VerifiedTick title="Email verified" />
                 ) : (
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" title="Pending verification" />
+                  <Link
+                    href={`/verify-email?email=${encodeURIComponent(user.email)}`}
+                    className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200/70"
+                  >
+                    Verify email →
+                  </Link>
                 )}
               </div>
 
@@ -748,13 +904,21 @@ export default function AccountPage() {
                 <div>
                   <p className="text-sm font-medium text-foreground">Phone number</p>
                   <p className="text-xs text-muted-foreground">
-                    {user.phone || 'No phone number added'}
+                    {user.phone || 'No phone number added yet'}
                   </p>
                 </div>
                 {user.verifications.phone ? (
                   <VerifiedTick title="Phone verified" />
                 ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={openPhoneVerification}
+                    className="rounded-full bg-[#EAF4FF] px-4 py-1.5 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
+                  >
+                    Verify phone
+                  </motion.button>
                 )}
               </div>
 
@@ -767,19 +931,31 @@ export default function AccountPage() {
                   <p className="mt-0.5 max-w-lg text-xs text-muted-foreground">
                     Processed via a licensed Layer 2 identity partner (NIN / Passport / Driver’s License). HOUSEIWANT stores verification status only.
                   </p>
+                  {user.verifications.identity === 'pending' && user.kycSubmission && (
+                    <p className="mt-1 text-[11px] font-medium text-[#1f74d1]">
+                      Submitted ({user.kycSubmission.idType.replace('_', ' ').toUpperCase()} {user.kycSubmission.idNumberMasked}) · Under review
+                    </p>
+                  )}
                 </div>
                 {user.verifications.identity === 'verified' ? (
                   <VerifiedTick title="Identity verified" />
+                ) : user.verifications.identity === 'pending' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3.5 py-1.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200/70">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    Pending review
+                  </span>
                 ) : (
                   <motion.button
                     type="button"
                     whileHover={{ y: -1 }}
                     whileTap={{ scale: 0.96 }}
                     onClick={() => {
-                      haptic.success()
-                      updateUser({
-                        verifications: { ...user.verifications, identity: 'verified' },
-                      })
+                      haptic.tap()
+                      setKycLegalName(user.name)
+                      setKycIdNumber('')
+                      setKycFileName('')
+                      setKycError(null)
+                      setKycModalOpen(true)
                     }}
                     className="rounded-full bg-[#EAF4FF] px-4 py-1.5 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff]"
                   >
@@ -1020,37 +1196,58 @@ export default function AccountPage() {
                 </motion.button>
               </div>
 
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Sign out</p>
+                  <p className="text-xs text-muted-foreground">
+                    End your active session on this browser.
+                  </p>
+                </div>
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={async () => {
+                    haptic.tap()
+                    await logout()
+                    router.push('/login')
+                  }}
+                  className="rounded-full bg-white px-3.5 py-1.5 text-xs font-medium text-foreground/80 ring-1 ring-black/[0.09] hover:bg-red-50/70 hover:text-[#d9435f]"
+                >
+                  Sign out
+                </motion.button>
+              </div>
+
               <div className="flex items-center justify-between gap-4 py-5">
                 <div>
                   <p className="text-sm font-medium text-foreground">Delete account</p>
                   <p className="text-xs text-muted-foreground">
-                    Permanently request account & personal data removal.
+                    Permanently delete your account & remove personal data.
                   </p>
                 </div>
-                {deletionRequested ? (
-                  <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-[#d9435f]">
-                    Requested
-                  </span>
-                ) : (
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.06 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => {
-                      haptic.tap()
-                      setDeleteConfirmOpen(true)
-                    }}
-                    title="Request account deletion"
-                    aria-label="Request account deletion"
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-red-50/85 text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80"
-                  >
+                <motion.button
+                  type="button"
+                  disabled={deletingAccount}
+                  whileHover={{ scale: 1.06 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => {
+                    haptic.tap()
+                    setDeleteConfirmOpen(true)
+                  }}
+                  title="Delete account"
+                  aria-label="Delete account"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-red-50/85 text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80 disabled:opacity-50"
+                >
+                  {deletingAccount ? (
+                    <Spinner className="h-3.5 w-3.5 text-[#d9435f]" />
+                  ) : (
                     <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                       <path d="M3 6h18" />
                       <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
                       <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
                     </svg>
-                  </motion.button>
-                )}
+                  )}
+                </motion.button>
               </div>
             </div>
           </section>
@@ -1119,13 +1316,13 @@ export default function AccountPage() {
 
                   <div className="flex items-center justify-between gap-2 rounded-xl bg-[#fafaf8] px-3.5 py-2.5 ring-1 ring-black/[0.07]">
                     <code className="font-mono text-xs font-medium tracking-wider text-foreground">
-                      {MFA_SECRET}
+                      {mfaSecret}
                     </code>
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
-                        void navigator.clipboard?.writeText(MFA_SECRET).catch(() => {})
+                        void navigator.clipboard?.writeText(mfaSecret).catch(() => {})
                         haptic.success()
                         setSecretCopied(true)
                         window.setTimeout(() => setSecretCopied(false), 1800)
@@ -1232,7 +1429,7 @@ export default function AccountPage() {
                   </p>
 
                   <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#fafaf8] p-3.5 ring-1 ring-black/[0.06]">
-                    {RECOVERY_CODES.map((code) => (
+                    {recoveryCodes.map((code) => (
                       <code
                         key={code}
                         className="rounded-lg bg-white px-2.5 py-1.5 text-center font-mono text-xs font-medium text-foreground ring-1 ring-black/[0.05]"
@@ -1248,7 +1445,7 @@ export default function AccountPage() {
                         type="button"
                         whileTap={{ scale: 0.9 }}
                         onClick={() => {
-                          void navigator.clipboard?.writeText(RECOVERY_CODES.join('\n')).catch(() => {})
+                          void navigator.clipboard?.writeText(recoveryCodes.join('\n')).catch(() => {})
                           haptic.success()
                           setCodesCopied(true)
                           window.setTimeout(() => setCodesCopied(false), 1800)
@@ -1305,6 +1502,273 @@ export default function AccountPage() {
         )}
       </AnimatePresence>
 
+      {/* Phone SMS OTP Verification Modal */}
+      <AnimatePresence>
+        {phoneModalOpen && (
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Verify phone number"
+          >
+            <motion.button
+              type="button"
+              aria-label="Close"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setPhoneModalOpen(false)}
+              className="fixed inset-0 bg-foreground/25 backdrop-blur-[2px]"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              className="relative z-10 w-full max-w-md rounded-3xl border border-black/[0.08] bg-white p-6 shadow-2xl"
+            >
+              <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#1f74d1]">
+                {phoneStep === 'enter' ? 'Step 1 of 2' : 'Step 2 of 2'}
+              </p>
+              <h3 className="mt-0.5 text-base font-semibold text-foreground">
+                {phoneStep === 'enter' ? 'Verify your phone number' : 'Enter 6-digit SMS code'}
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {phoneStep === 'enter'
+                  ? 'We’ll send a one-time SMS code. Once verified, your phone number locks permanently to protect your account.'
+                  : `Enter the 6-digit code sent to ${phoneDraft.trim()}.`}
+              </p>
+
+              {phoneStep === 'enter' ? (
+                <form onSubmit={handleSendPhoneOtp} className="mt-5 space-y-4">
+                  <label className="block">
+                    <span className="text-xs font-medium text-foreground/80">Phone number</span>
+                    <input
+                      type="tel"
+                      autoFocus
+                      required
+                      value={phoneDraft}
+                      onChange={(e) => setPhoneDraft(e.target.value)}
+                      placeholder="+234 803 000 0000 or +1 503 555 0148"
+                      className="mt-1.5 w-full rounded-xl border border-black/[0.1] bg-[#fafaf8] px-3.5 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] focus:bg-white sm:text-sm"
+                    />
+                  </label>
+                  {phoneError && <p className="text-xs text-[#d9435f]">{phoneError}</p>}
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPhoneModalOpen(false)}
+                      className="rounded-full px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={phoneBusy}
+                      className="inline-flex min-w-[120px] items-center justify-center rounded-full bg-[#1f74d1] px-5 py-2 text-xs font-medium text-white hover:bg-[#1965ba] disabled:opacity-50"
+                    >
+                      {phoneBusy ? <Spinner className="h-3.5 w-3.5 text-white" /> : 'Send SMS code'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyPhoneOtp} className="mt-5 space-y-4">
+                  <label className="block">
+                    <span className="text-xs font-medium text-foreground/80">6-digit code</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoFocus
+                      maxLength={6}
+                      required
+                      value={phoneCode}
+                      onChange={(e) => setPhoneCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="482916"
+                      className="mt-1.5 w-full rounded-xl border border-black/[0.1] bg-[#fafaf8] px-3.5 py-2.5 text-center font-mono text-base font-semibold tracking-[0.25em] text-foreground outline-none focus:border-[#62B2FE] focus:bg-white"
+                    />
+                  </label>
+                  {IS_API_MOCKING && (
+                    <p className="rounded-xl bg-[#fafaf8] px-3 py-2 text-[11px] text-muted-foreground ring-1 ring-black/[0.05]">
+                      Preview mode: enter <span className="font-semibold text-foreground">482916</span> to verify.
+                    </p>
+                  )}
+                  {phoneError && <p className="text-xs text-[#d9435f]">{phoneError}</p>}
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneStep('enter')
+                        setPhoneError(null)
+                      }}
+                      className="text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      ← Edit number
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={phoneBusy}
+                      className="inline-flex min-w-[120px] items-center justify-center rounded-full bg-[#1f74d1] px-5 py-2 text-xs font-medium text-white hover:bg-[#1965ba] disabled:opacity-50"
+                    >
+                      {phoneBusy ? <Spinner className="h-3.5 w-3.5 text-white" /> : 'Verify & lock'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Layer 2 Identity (KYC) Submission Modal */}
+      <AnimatePresence>
+        {kycModalOpen && (
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Identity verification"
+          >
+            <motion.button
+              type="button"
+              aria-label="Close"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setKycModalOpen(false)}
+              className="fixed inset-0 bg-foreground/25 backdrop-blur-[2px]"
+            />
+            <motion.form
+              onSubmit={handleSubmitKyc}
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              className="relative z-10 w-full max-w-md rounded-3xl border border-black/[0.08] bg-white p-6 shadow-2xl"
+            >
+              <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#1f74d1]">
+                Layer 2 Identity Check
+              </p>
+              <h3 className="mt-0.5 text-base font-semibold text-foreground">
+                Verify government identity
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                Processed via our licensed identity partner. Once verified, your legal full name locks to match your ID.
+              </p>
+
+              <div className="mt-4 space-y-3.5">
+                <div>
+                  <span className="text-xs font-medium text-foreground/80">Document type</span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'nin', label: 'NIN' },
+                        { id: 'passport', label: 'Passport' },
+                        { id: 'drivers_license', label: 'Driver’s ID' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          haptic.tap()
+                          setKycIdType(opt.id)
+                        }}
+                        className={cn(
+                          'rounded-xl py-2 text-xs font-medium transition-colors',
+                          kycIdType === opt.id
+                            ? 'bg-[#EAF4FF] text-[#1f74d1] ring-1 ring-[#62B2FE]/45'
+                            : 'bg-[#fafaf8] text-muted-foreground ring-1 ring-black/[0.07]',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-foreground/80">Legal full name on ID</span>
+                  <input
+                    type="text"
+                    required
+                    value={kycLegalName}
+                    onChange={(e) => setKycLegalName(e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-black/[0.1] bg-[#fafaf8] px-3.5 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] focus:bg-white sm:text-sm"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-foreground/80">
+                    {kycIdType === 'nin'
+                      ? '11-digit NIN'
+                      : kycIdType === 'passport'
+                        ? 'Passport number'
+                        : 'License number'}
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={kycIdNumber}
+                    onChange={(e) => setKycIdNumber(e.target.value)}
+                    placeholder={kycIdType === 'nin' ? 'e.g. 29481037562' : 'e.g. A09482716'}
+                    className="mt-1.5 w-full rounded-xl border border-black/[0.1] bg-[#fafaf8] px-3.5 py-2.5 text-base text-foreground outline-none focus:border-[#62B2FE] focus:bg-white sm:text-sm"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-black/[0.14] bg-[#fafaf8] px-4 py-4 text-center transition-colors hover:border-[#62B2FE]">
+                  <svg viewBox="0 0 24 24" className="h-5 w-5 text-[#1f74d1]" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  <span className="mt-1 text-xs font-medium text-foreground">
+                    {kycFileName || 'Attach government ID image or PDF'}
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-muted-foreground">
+                    JPG, PNG, WEBP, or PDF (max 10 MB)
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      setKycError(null)
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!f) return
+                      if (f.size > 10 * 1024 * 1024) {
+                        haptic.error()
+                        setKycError('ID document must be 10 MB or smaller.')
+                        return
+                      }
+                      haptic.tap()
+                      setKycFileName(f.name)
+                    }}
+                  />
+                </label>
+              </div>
+
+              {kycError && <p className="mt-3 text-xs text-[#d9435f]">{kycError}</p>}
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setKycModalOpen(false)}
+                  className="rounded-full px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={kycBusy}
+                  className="inline-flex min-w-[140px] items-center justify-center rounded-full bg-[#1f74d1] px-5 py-2 text-xs font-medium text-white hover:bg-[#1965ba] disabled:opacity-50"
+                >
+                  {kycBusy ? <Spinner className="h-3.5 w-3.5 text-white" /> : 'Submit for check'}
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Confirm Disable 2FA */}
       <ConfirmModal
         open={mfaDisableConfirm}
@@ -1313,9 +1777,20 @@ export default function AccountPage() {
         confirmLabel="Disable 2FA"
         tone="destructive"
         onCancel={() => setMfaDisableConfirm(false)}
-        onConfirm={() => {
-          updateUser({ mfaEnabled: false })
+        onConfirm={async () => {
           setMfaDisableConfirm(false)
+          try {
+            const res = await apiFetch<{ ok: boolean; user?: UserProfile }>('/api/auth/2fa/disable', {
+              method: 'POST',
+            })
+            if (res.user) {
+              await applyAuthSession(res.user)
+            } else {
+              updateUser({ mfaEnabled: false })
+            }
+          } catch {
+            updateUser({ mfaEnabled: false })
+          }
         }}
       />
 
@@ -1341,16 +1816,30 @@ export default function AccountPage() {
       {/* Confirm Delete Account */}
       <ConfirmModal
         open={deleteConfirmOpen}
-        title="Request account deletion?"
-        description="Your profile, saved homes, and alerts will be queued for permanent deletion. You will receive a confirmation email before final removal."
-        confirmLabel="Yes, request deletion"
+        title="Permanently delete your account?"
+        description="Your account, saved homes, and search alerts will be deleted immediately and your session will sign out."
+        confirmLabel="Delete account"
         tone="destructive"
         onCancel={() => setDeleteConfirmOpen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           setDeleteConfirmOpen(false)
-          setDeletionRequested(true)
+          setDeletingAccount(true)
+          try {
+            await deleteAccount()
+            router.push('/')
+          } catch {
+            setDeletingAccount(false)
+          }
         }}
       />
-    </AppShell>
+    </>
+  )
+}
+
+export default function AccountPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AccountContent />
+    </Suspense>
   )
 }

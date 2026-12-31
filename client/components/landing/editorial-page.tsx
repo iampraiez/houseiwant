@@ -1,7 +1,11 @@
+'use client'
+
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { Logo } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { UserAvatar } from '@/components/ui/user-avatar'
+import { useHouseIWant } from '@/lib/store/houseiwant-store'
 
 interface EditorialPageProps {
   eyebrow: string
@@ -25,6 +29,10 @@ export function EditorialPage({
   wide = false,
   children,
 }: EditorialPageProps) {
+  const { hydrated, isAuthenticated, user } = useHouseIWant()
+  const workspaceHref = user.isAdmin ? '/admin' : '/dashboard'
+  const workspaceLabel = user.isAdmin ? 'Admin Console' : 'Dashboard'
+
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-40 border-b border-black/[0.05] bg-[#fafaf8]/85 backdrop-blur-xl">
@@ -36,12 +44,29 @@ export function EditorialPage({
             <Logo />
           </Link>
           <div className="flex items-center gap-4">
-            <Link href="/login" className="link-fill text-sm font-medium">
-              Log in
-            </Link>
-            <LiquidMetalButton href="/signup" size="sm" className="hidden sm:inline-flex">
-              Get Started
-            </LiquidMetalButton>
+            {hydrated && isAuthenticated ? (
+              <Link
+                href={workspaceHref}
+                className="inline-flex items-center gap-2 rounded-full bg-white py-1 pl-1.5 pr-3.5 text-xs font-medium text-foreground ring-1 ring-black/[0.08] transition-colors hover:bg-[#EAF4FF] hover:text-[#1f74d1]"
+              >
+                <UserAvatar
+                  name={user.name}
+                  avatarUrl={user.avatarUrl}
+                  isPlus={!user.isAdmin && user.subscription?.plan === 'plus'}
+                  size="sm"
+                />
+                <span>{workspaceLabel} →</span>
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="link-fill text-sm font-medium">
+                  Log in
+                </Link>
+                <LiquidMetalButton href="/signup" size="sm" className="hidden sm:inline-flex">
+                  Get Started
+                </LiquidMetalButton>
+              </>
+            )}
           </div>
         </nav>
       </header>

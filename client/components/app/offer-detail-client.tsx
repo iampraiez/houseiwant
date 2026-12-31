@@ -4,14 +4,16 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { useApiQuery } from '@/lib/api/use-query'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
-import { formatListingPrice } from '@/lib/format'
+import { baseUsdToDisplay, displayToBaseUsd, formatListingPrice } from '@/lib/format'
+import { getListingHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
-import type { TransactionStatus } from '@/lib/data/types'
+import type { Listing, TransactionItem, TransactionStatus } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 const STATUS_LABEL: Record<TransactionStatus, { label: string; cls: string }> = {
@@ -40,6 +42,7 @@ type PendingConfirm =
 
 export function OfferDetailClient({ id }: { id: string }) {
   const {
+    hydrated,
     user,
     listings,
     transactions,
@@ -50,11 +53,22 @@ export function OfferDetailClient({ id }: { id: string }) {
   } = useHouseIWant()
 
   const currency = user.currency ?? 'USD'
-  const tx = useMemo(() => transactions.find((t) => t.id === id) ?? null, [transactions, id])
-  const listing = useMemo(
+  const storeTx = useMemo(() => transactions.find((t) => t.id === id) ?? null, [transactions, id])
+  const { data: fetchedTx, isLoading: fetchingTx } = useApiQuery<TransactionItem>(
+    !storeTx && id ? `/api/transactions/${encodeURIComponent(id)}` : null,
+    { enabled: Boolean(id && !storeTx), staleTimeMs: 30_000 },
+  )
+  const tx = storeTx ?? fetchedTx ?? null
+
+  const storeListing = useMemo(
     () => (tx ? listings.find((l) => l.id === tx.listingId) ?? null : null),
     [listings, tx],
   )
+  const { data: fetchedListing } = useApiQuery<Listing>(
+    tx && !storeListing ? `/api/listings/${encodeURIComponent(tx.listingId)}` : null,
+    { enabled: Boolean(tx && !storeListing), staleTimeMs: 30_000 },
+  )
+  const listing = storeListing ?? fetchedListing ?? null
   const linkedDocs = useMemo(
     () =>
       tx
@@ -83,9 +97,13 @@ export function OfferDetailClient({ id }: { id: string }) {
   const [followUpNote, setFollowUpNote] = useState('')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null)
 
+  if (!hydrated || (fetchingTx && !tx)) {
+    return <PageSkeleton />
+  }
+
   if (!tx) {
     return (
-      <AppShell>
+      <>
         <section className="py-24 text-center">
           <p className="font-serif text-4xl text-foreground/85">Transaction not found</p>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -95,11 +113,19 @@ export function OfferDetailClient({ id }: { id: string }) {
             <LiquidMetalButton href="/activity">Back to activity</LiquidMetalButton>
           </div>
         </section>
-      </AppShell>
+      </>
     )
   }
 
   const isRent = tx.kind === 'rental_application'
+  const isHostSide = Boolean(listing?.isOwnListing)
+  const actorRoleLabel = isHostSide
+    ? isRent
+      ? 'Landlord'
+      : 'Seller'
+    : isRent
+      ? 'Applicant'
+      : 'Buyer'
   const statusInfo = STATUS_LABEL[tx.status]
   const canRespond =
     tx.status !== 'withdrawn' && tx.status !== 'declined' && tx.status !== 'completed'
@@ -109,11 +135,19 @@ export function OfferDetailClient({ id }: { id: string }) {
     if (!counterAmount || counterAmount <= 0) return
     haptic.step()
     setSubmitting(true)
-    await new Promise((res) => window.setTimeout(res, 260))
+    await new Promise((res) => window.setTimeout(res, 220))
+    const normalizedAmountUsd = displayToBaseUsd(
+      counterAmount,
+      isRent ? 'rent' : 'buy',
+      currency,
+    )
+    const normalizedDepositUsd = counterDeposit
+      ? displayToBaseUsd(counterDeposit, 'buy', currency)
+      : undefined
     addCounterVersion(tx.id, {
-      createdBy: `${user.name} (${isRent ? 'Applicant' : 'Buyer'})`,
-      amount: counterAmount,
-      deposit: counterDeposit || undefined,
+      createdBy: `${user.name} (${actorRoleLabel})`,
+      amount: normalizedAmountUsd,
+      deposit: normalizedDepositUsd,
       targetDate: counterDate,
       financingType: latest?.financingType ?? (isRent ? 'Standard lease' : 'Pre-approved mortgage'),
       contingencies: latest?.contingencies ?? [],
@@ -126,7 +160,7 @@ export function OfferDetailClient({ id }: { id: string }) {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Back breadcrumb */}
       <div className="mb-5 flex items-center justify-between gap-3">
         <Link
@@ -152,7 +186,7 @@ export function OfferDetailClient({ id }: { id: string }) {
         <div className="flex items-center gap-4">
           {listing && (
             <Link
-              href={`/listing/${listing.id}`}
+              href={getListingHref(listing.id, { status: listing.status })}
               onClick={() => haptic.tap()}
               className="relative h-20 w-28 shrink-0 overflow-hidden rounded-2xl bg-muted"
             >
@@ -358,7 +392,9 @@ export function OfferDetailClient({ id }: { id: string }) {
                   <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
                       <label className="text-xs text-muted-foreground">
-                        {isRent ? 'Proposed rent (USD base)' : 'Offer amount (USD base)'}
+                        {isRent
+                          ? `Proposed rent (${currency === 'NGN' ? '₦/yr' : '$/mo'})`
+                          : `Offer amount (${currency})`}
                       </label>
                       <input
                         type="number"
@@ -368,7 +404,7 @@ export function OfferDetailClient({ id }: { id: string }) {
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">Deposit</label>
+                      <label className="text-xs text-muted-foreground">Deposit ({currency})</label>
                       <input
                         type="number"
                         value={counterDeposit}
@@ -436,7 +472,11 @@ export function OfferDetailClient({ id }: { id: string }) {
                 <h2 className="text-sm font-semibold text-foreground">
                   Documents <span className="font-normal text-muted-foreground">(optional)</span>
                 </h2>
-                <Link href="/documents" onClick={() => haptic.tap()} className="link-fill text-xs font-medium">
+                <Link
+                  href={`/documents?listingId=${encodeURIComponent(tx.listingId)}&transactionId=${encodeURIComponent(tx.id)}`}
+                  onClick={() => haptic.tap()}
+                  className="link-fill text-xs font-medium"
+                >
                   Open all →
                 </Link>
               </div>
@@ -468,7 +508,11 @@ export function OfferDetailClient({ id }: { id: string }) {
             <div>
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-sm font-semibold text-foreground">Linked messages</h2>
-                <Link href="/messages" onClick={() => haptic.tap()} className="link-fill text-xs font-medium">
+                <Link
+                  href={`/messages?${linkedConversation ? `conversationId=${encodeURIComponent(linkedConversation.id)}` : `listingId=${encodeURIComponent(tx.listingId)}`}`}
+                  onClick={() => haptic.tap()}
+                  className="link-fill text-xs font-medium"
+                >
                   Open thread →
                 </Link>
               </div>
@@ -562,8 +606,12 @@ export function OfferDetailClient({ id }: { id: string }) {
                     transition={SPRING}
                     onClick={() => {
                       haptic.tap()
-                      setCounterAmount(latest?.amount ?? 0)
-                      setCounterDeposit(latest?.deposit ?? 0)
+                      setCounterAmount(
+                        baseUsdToDisplay(latest?.amount ?? 0, isRent ? 'rent' : 'buy', currency),
+                      )
+                      setCounterDeposit(
+                        baseUsdToDisplay(latest?.deposit ?? 0, 'buy', currency),
+                      )
                       setCounterDate(latest?.targetDate ?? '2027-02-15')
                       setCounterOpen((v) => !v)
                     }}
@@ -590,27 +638,55 @@ export function OfferDetailClient({ id }: { id: string }) {
                     Continue directly / off-platform
                   </motion.button>
 
-                  <motion.button
-                    type="button"
-                    whileHover={{ y: -1, scale: 1.01 }}
-                    whileTap={{ scale: 0.97 }}
-                    transition={SPRING}
-                    onClick={() => {
-                      haptic.tap()
-                      setPendingConfirm({
-                        title: `Withdraw this ${isRent ? 'application' : 'offer'}?`,
-                        description:
-                          'Withdrawing closes this thread and notifies the other party. You would need to submit a new one if you change your mind.',
-                        confirmLabel: 'Yes, withdraw',
-                        tone: 'destructive',
-                        action: () =>
-                          updateTransactionStatus(tx.id, 'withdrawn', 'Withdrawn by user.'),
-                      })
-                    }}
-                    className="w-full rounded-full bg-red-50/80 py-2.5 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80 hover:ring-red-300/80"
-                  >
-                    Withdraw
-                  </motion.button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <motion.button
+                      type="button"
+                      whileHover={{ y: -1, scale: 1.01 }}
+                      whileTap={{ scale: 0.97 }}
+                      transition={SPRING}
+                      onClick={() => {
+                        haptic.tap()
+                        setPendingConfirm({
+                          title: `Decline this ${isRent ? 'application' : 'offer'}?`,
+                          description:
+                            'Declining records a formal decision in the immutable audit trail and closes active negotiation.',
+                          confirmLabel: 'Decline',
+                          tone: 'destructive',
+                          action: () =>
+                            updateTransactionStatus(
+                              tx.id,
+                              'declined',
+                              `Declined by ${user.name} (${actorRoleLabel}).`,
+                            ),
+                        })
+                      }}
+                      className="w-full rounded-full bg-red-50/80 py-2.5 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80"
+                    >
+                      Decline
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ y: -1, scale: 1.01 }}
+                      whileTap={{ scale: 0.97 }}
+                      transition={SPRING}
+                      onClick={() => {
+                        haptic.tap()
+                        setPendingConfirm({
+                          title: `Withdraw this ${isRent ? 'application' : 'offer'}?`,
+                          description:
+                            'Withdrawing closes this thread and notifies the other party. You would need to submit a new one if you change your mind.',
+                          confirmLabel: 'Yes, withdraw',
+                          tone: 'destructive',
+                          action: () =>
+                            updateTransactionStatus(tx.id, 'withdrawn', 'Withdrawn by user.'),
+                        })
+                      }}
+                      className="w-full rounded-full bg-red-50/80 py-2.5 text-xs font-medium text-[#d9435f] ring-1 ring-red-200/70 transition-colors hover:bg-red-100/80"
+                    >
+                      Withdraw
+                    </motion.button>
+                  </div>
                 </div>
 
                 {/* Follow-up Check-in */}
@@ -708,6 +784,6 @@ export function OfferDetailClient({ id }: { id: string }) {
           setPendingConfirm(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }

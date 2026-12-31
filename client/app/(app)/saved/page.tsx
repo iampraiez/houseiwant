@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PlusInlinePrompt } from '@/components/ui/plus-inline-prompt'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { getPlanLimits } from '@/lib/entitlements'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref, getSavedSearchHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/utils'
 
@@ -30,6 +32,8 @@ export default function SavedPage() {
   } = useHouseIWant()
 
   const currency = user.currency ?? 'USD'
+  const limits = getPlanLimits(user)
+  const [plusPrompt, setPlusPrompt] = useState<{ title: string; description: string } | null>(null)
 
   const [activeCollectionId, setActiveCollectionId] = useState<string>('all')
   const [creatingCollection, setCreatingCollection] = useState(false)
@@ -88,8 +92,8 @@ export default function SavedPage() {
   }, [savedListings, activeCollectionId, activeCollection])
 
   const compareListings = useMemo(
-    () => savedListings.filter((l) => selectedIds.includes(l.id)).slice(0, 4),
-    [savedListings, selectedIds],
+    () => savedListings.filter((l) => selectedIds.includes(l.id)).slice(0, limits.maxCompareHomes),
+    [savedListings, selectedIds, limits.maxCompareHomes],
   )
 
   const allCompareAmenities = useMemo(() => {
@@ -100,13 +104,31 @@ export default function SavedPage() {
 
   const toggleSelect = (id: string) => {
     haptic.tap()
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    )
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id)
+      if (prev.length >= limits.maxCompareHomes) {
+        setPlusPrompt({
+          title: `Compare up to ${limits.maxCompareHomes} homes on Free`,
+          description:
+            'Upgrade to Plus to compare up to 4 homes side-by-side across price, dues, amenities, and specs.',
+        })
+        return prev
+      }
+      return [...prev, id]
+    })
   }
 
   const handleCreateCollection = (e: React.FormEvent) => {
     e.preventDefault()
+    if (collections.length >= limits.maxCollections) {
+      setCreatingCollection(false)
+      setPlusPrompt({
+        title: `Free includes ${limits.maxCollections} custom collection`,
+        description:
+          'Upgrade to Plus to organise saved homes into unlimited collections and shareable shortlists.',
+      })
+      return
+    }
     const trimmed = newCollectionName.trim()
     if (!trimmed) return
     haptic.success()
@@ -142,6 +164,15 @@ export default function SavedPage() {
 
   const handleCreateAlertFromSaved = () => {
     if (visibleListings.length === 0) return
+    if (savedSearches.length >= limits.maxSavedSearches) {
+      haptic.tap()
+      setPlusPrompt({
+        title: `Free includes ${limits.maxSavedSearches} active search alert`,
+        description:
+          'Upgrade to Plus for unlimited saved search alerts and Instant notifications when matching homes list.',
+      })
+      return
+    }
     haptic.success()
     const first = visibleListings[0]
     const maxPrice = Math.max(...visibleListings.map((l) => l.price))
@@ -150,6 +181,7 @@ export default function SavedPage() {
         ? `${activeCollection.name} alert`
         : `Similar to ${visibleListings.length} saved homes`,
       mode: first.mode,
+      currency: first.currency ?? currency,
       query: first.city,
       maxPrice,
       minBeds: Math.min(...visibleListings.map((l) => l.beds)),
@@ -176,7 +208,7 @@ export default function SavedPage() {
   }
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-6">
         <div>
@@ -259,11 +291,21 @@ export default function SavedPage() {
             >
               {compareOpen
                 ? 'Back to grid'
-                : `Compare (${Math.min(selectedIds.length, 4)})`}
+                : `Compare (${Math.min(selectedIds.length, limits.maxCompareHomes)})`}
             </motion.button>
           )}
         </div>
       </div>
+
+      {plusPrompt && (
+        <PlusInlinePrompt
+          className="mt-4"
+          title={plusPrompt.title}
+          description={plusPrompt.description}
+          currency={currency}
+          onDismiss={() => setPlusPrompt(null)}
+        />
+      )}
 
       {/* Collections filter strip */}
       <div data-tour="saved-collections" className="mt-5 flex flex-wrap items-center gap-2">
@@ -532,7 +574,7 @@ export default function SavedPage() {
                       </div>
                       <div className="mt-3 flex items-start justify-between gap-2">
                         <Link
-                          href={`/listing/${item.id}`}
+                          href={getListingHref(item.id, { status: item.status })}
                           className="link-fill text-sm font-medium text-foreground"
                         >
                           {item.address}
@@ -566,7 +608,7 @@ export default function SavedPage() {
                     return (
                       <td key={item.id} className="px-3 py-3.5">
                         <span className="font-semibold text-foreground tabular-nums">
-                          {formatListingPrice(item.price, item.mode, currency)}
+                          {formatListingPrice(item.price, item.mode, currency, item.currency)}
                         </span>
                         {dropped && (
                           <span className="ml-2 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -621,7 +663,7 @@ export default function SavedPage() {
                   {compareListings.map((item) => (
                     <td key={item.id} className="px-3 py-3.5 tabular-nums text-foreground/85">
                       {item.hoaMonthly
-                        ? formatListingPrice(item.hoaMonthly, 'rent', currency)
+                        ? formatListingPrice(item.hoaMonthly, 'rent', currency, item.currency)
                         : 'None listed'}
                     </td>
                   ))}
@@ -671,7 +713,7 @@ export default function SavedPage() {
                   {compareListings.map((item) => (
                     <td key={item.id} className="px-3 py-4">
                       <Link
-                        href={`/listing/${item.id}`}
+                        href={getListingHref(item.id, { status: item.status })}
                         onClick={() => haptic.tap()}
                         className="inline-flex items-center rounded-full bg-[#EAF4FF] px-3.5 py-1.5 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 transition-colors hover:bg-[#dceeff]"
                       >
@@ -724,7 +766,7 @@ export default function SavedPage() {
               <article key={item.id} className="group flex flex-col">
                 {/* Unobstructed photo card */}
                 <Link
-                  href={`/listing/${item.id}`}
+                  href={getListingHref(item.id, { status: item.status })}
                   onClick={() => haptic.tap()}
                   className={cn(
                     'relative block aspect-[16/10] w-full overflow-hidden rounded-3xl bg-muted transition-all',
@@ -745,10 +787,10 @@ export default function SavedPage() {
                 <div className="mt-3.5 flex items-center justify-between gap-2">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <Link
-                      href={`/listing/${item.id}`}
+                      href={getListingHref(item.id, { status: item.status })}
                       className="text-lg font-semibold tracking-tight text-foreground tabular-nums"
                     >
-                      {formatListingPrice(item.price, item.mode, currency)}
+                      {formatListingPrice(item.price, item.mode, currency, item.currency)}
                     </Link>
                     {dropped && (
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -787,7 +829,7 @@ export default function SavedPage() {
 
                 {/* Address & specs */}
                 <Link
-                  href={`/listing/${item.id}`}
+                  href={getListingHref(item.id, { status: item.status })}
                   className="mt-0.5 text-sm font-medium text-foreground/90 transition-colors hover:text-[#1f74d1]"
                 >
                   {item.address}
@@ -953,7 +995,7 @@ export default function SavedPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <Link
-                      href={`/search?mode=${s.mode}&q=${encodeURIComponent(s.query)}`}
+                      href={getSavedSearchHref(s)}
                       onClick={() => haptic.tap()}
                       className="link-fill text-sm font-medium text-foreground"
                     >
@@ -963,7 +1005,7 @@ export default function SavedPage() {
                       {s.mode === 'rent' ? 'Rent' : 'Buy'}
                       {s.query ? ` · ${s.query}` : ''}
                       {s.maxPrice
-                        ? ` · Up to ${formatListingPrice(s.maxPrice, s.mode, currency)}`
+                        ? ` · Up to ${formatListingPrice(s.maxPrice, s.mode, currency, s.currency ?? 'USD')}`
                         : ''}
                       {s.minBeds ? ` · ${s.minBeds}+ beds` : ''}
                     </p>
@@ -971,7 +1013,7 @@ export default function SavedPage() {
 
                   <div className="flex shrink-0 items-center gap-1">
                     <Link
-                      href={`/search?mode=${s.mode}&q=${encodeURIComponent(s.query)}`}
+                      href={getSavedSearchHref(s)}
                       onClick={() => haptic.tap()}
                       aria-label={`Open ${s.name}`}
                       title="View matches"
@@ -1024,6 +1066,6 @@ export default function SavedPage() {
           setPendingConfirm(null)
         }}
       />
-    </AppShell>
+    </>
   )
 }

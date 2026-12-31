@@ -1,15 +1,16 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppShell } from '@/components/app/app-shell'
 import { ReportModal } from '@/components/app/report-modal'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref, getOfferHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
 import { cn } from '@/lib/utils'
 
@@ -20,29 +21,60 @@ const QUICK_REPLIES = [
   'Is the price open to a structured offer?',
 ]
 
-export default function MessagesPage() {
+function MessagesContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const {
     user,
     listings,
     conversations,
     sendMessage,
     markConversationRead,
+    toggleMuteConversation,
     submitTransaction,
   } = useHouseIWant()
 
   const currency = user.currency ?? 'USD'
   const [query, setQuery] = useState('')
-  const [activeId, setActiveId] = useState<string>(conversations[0]?.id ?? '')
-  const [mobileShowThread, setMobileShowThread] = useState(false)
+  const [activeId, setActiveId] = useState<string>(() => {
+    const paramConv = searchParams.get('conversationId')
+    if (paramConv) return paramConv
+    const paramListing = searchParams.get('listingId')
+    if (paramListing) {
+      const found = conversations.find((c) => c.listingId === paramListing)
+      if (found) return found.id
+    }
+    return conversations[0]?.id ?? ''
+  })
+  const [mobileShowThread, setMobileShowThread] = useState(
+    Boolean(searchParams.get('conversationId') || searchParams.get('listingId')),
+  )
   const [draft, setDraft] = useState('')
   const [attachmentName, setAttachmentName] = useState<string | null>(null)
-  const [mutedIds, setMutedIds] = useState<string[]>([])
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
   const [converting, setConverting] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  // Sync deep-linked `?conversationId=` or `?listingId=` query parameters
+  useEffect(() => {
+    const paramConv = searchParams.get('conversationId')
+    if (paramConv && conversations.some((c) => c.id === paramConv)) {
+      setActiveId(paramConv)
+      setMobileShowThread(true)
+      return
+    }
+    const paramListing = searchParams.get('listingId')
+    if (paramListing) {
+      const found = conversations.find((c) => c.listingId === paramListing)
+      if (found) {
+        setActiveId(found.id)
+        setMobileShowThread(true)
+      }
+    }
+  }, [searchParams, conversations])
 
   const filteredConversations = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -91,8 +123,14 @@ export default function MessagesPage() {
     setAttachmentName(null)
   }
 
+  const canConvertToOffer = Boolean(
+    activeListing &&
+      !activeListing.isOwnListing &&
+      (activeListing.status === 'live' || activeListing.status === 'under_offer'),
+  )
+
   const handleConvertToOffer = async () => {
-    if (!activeListing || !activeConversation) return
+    if (!activeListing || !activeConversation || !canConvertToOffer) return
     haptic.step()
     setConverting(true)
     const isRent = activeListing.mode === 'rent'
@@ -105,7 +143,7 @@ export default function MessagesPage() {
         status: 'submitted',
         nextAction: isRent
           ? 'Rental application started from messages. Awaiting landlord review.'
-          : `Offer v1 (${formatListingPrice(activeListing.price, 'buy', currency)}) started from messages.`,
+          : `Offer v1 (${formatListingPrice(activeListing.price, 'buy', currency, activeListing.currency)}) started from messages.`,
         externalBoundaryNote:
           'HOUSEIWANT coordinates offers, messages, and documents. Independent inspections, title verification, and legal closing happen offline with licensed professionals.',
         conversationId: activeConversation.id,
@@ -133,13 +171,13 @@ export default function MessagesPage() {
     )
     setConverting(false)
     haptic.success()
-    router.push(`/activity?highlight=${txId}`)
+    router.push(getOfferHref(txId))
   }
 
-  const isMuted = activeConversation ? mutedIds.includes(activeConversation.id) : false
+  const isMuted = Boolean(activeConversation?.muted)
 
   return (
-    <AppShell>
+    <>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] pb-5">
         <div>
@@ -197,7 +235,7 @@ export default function MessagesPage() {
                 const listing = listings.find((l) => l.id === conv.listingId)
                 const lastMsg = conv.messages[conv.messages.length - 1]
                 const isActive = activeConversation?.id === conv.id
-                const convMuted = mutedIds.includes(conv.id)
+                const convMuted = Boolean(conv.muted)
 
                 return (
                   <button
@@ -310,18 +348,34 @@ export default function MessagesPage() {
                     </div>
                   </div>
 
-                  {/* Icon-only utility actions: Mute + Report */}
+                  {/* Utility actions + compact Convert / Property link on <xl screens */}
                   <div className="flex items-center gap-1.5">
+                    {activeListing && (
+                      <Link
+                        href={getListingHref(activeListing.id, { status: activeListing.status })}
+                        onClick={() => haptic.tap()}
+                        className="hidden rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-foreground/80 ring-1 ring-black/[0.08] hover:text-[#1f74d1] sm:inline-flex xl:hidden"
+                      >
+                        Property
+                      </Link>
+                    )}
+                    {canConvertToOffer && activeListing && (
+                      <button
+                        type="button"
+                        disabled={converting}
+                        onClick={handleConvertToOffer}
+                        className="rounded-full bg-[#EAF4FF] px-3 py-1 text-[11px] font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 hover:bg-[#dceeff] disabled:opacity-50 xl:hidden"
+                      >
+                        {activeListing.mode === 'rent' ? 'Apply' : 'Make offer'}
+                      </button>
+                    )}
+
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
                         haptic.tap()
-                        setMutedIds((prev) =>
-                          prev.includes(activeConversation.id)
-                            ? prev.filter((id) => id !== activeConversation.id)
-                            : [...prev, activeConversation.id],
-                        )
+                        toggleMuteConversation(activeConversation.id)
                       }}
                       title={isMuted ? 'Unmute conversation' : 'Mute notifications'}
                       aria-label={isMuted ? 'Unmute conversation' : 'Mute notifications'}
@@ -385,12 +439,16 @@ export default function MessagesPage() {
                         >
                           {msg.text && <p>{msg.text}</p>}
                           {msg.attachmentName && (
-                            <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/30">
+                            <Link
+                              href={`/documents${activeListing ? `?listingId=${encodeURIComponent(activeListing.id)}` : ''}`}
+                              onClick={() => haptic.tap()}
+                              className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/30 hover:bg-white"
+                            >
                               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                                 <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                               </svg>
-                              <span className="truncate max-w-[200px]">{msg.attachmentName}</span>
-                            </div>
+                              <span className="max-w-[200px] truncate">{msg.attachmentName}</span>
+                            </Link>
                           )}
                         </div>
                         <span className="mt-1 flex items-center gap-1 px-1 text-[10px] text-muted-foreground">
@@ -448,19 +506,36 @@ export default function MessagesPage() {
                   )}
                 </AnimatePresence>
 
+                {attachmentError && (
+                  <p role="alert" className="mt-2 text-xs text-[#d9435f]">
+                    {attachmentError}
+                  </p>
+                )}
+
                 {/* Composer */}
                 <form onSubmit={handleSend} className="mt-3 flex items-center gap-2">
                   <input
                     ref={fileInputRef}
                     type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp,.doc,.docx"
                     className="hidden"
                     onChange={(e) => {
+                      setAttachmentError(null)
                       const f = e.target.files?.[0]
-                      if (f) {
-                        haptic.tap()
-                        setAttachmentName(f.name)
-                      }
                       e.target.value = ''
+                      if (!f) return
+                      if (f.size > 15 * 1024 * 1024) {
+                        haptic.error()
+                        setAttachmentError('Attachments must be 15 MB or smaller.')
+                        return
+                      }
+                      if (f.type === 'image/svg+xml' || f.name.toLowerCase().endsWith('.svg')) {
+                        haptic.error()
+                        setAttachmentError('SVG attachments are blocked for security. Use PDF, PNG, or JPG.')
+                        return
+                      }
+                      haptic.tap()
+                      setAttachmentName(f.name)
                     }}
                   />
                   <motion.button
@@ -515,7 +590,7 @@ export default function MessagesPage() {
                 </p>
 
                 <Link
-                  href={`/listing/${activeListing.id}`}
+                  href={getListingHref(activeListing.id, { status: activeListing.status })}
                   onClick={() => haptic.tap()}
                   className="relative mt-3 block aspect-[16/10] w-full overflow-hidden rounded-2xl bg-muted"
                 >
@@ -530,10 +605,10 @@ export default function MessagesPage() {
                 </Link>
 
                 <p className="mt-3 text-lg font-semibold text-foreground tabular-nums">
-                  {formatListingPrice(activeListing.price, activeListing.mode, currency)}
+                  {formatListingPrice(activeListing.price, activeListing.mode, currency, activeListing.currency)}
                 </p>
                 <Link
-                  href={`/listing/${activeListing.id}`}
+                  href={getListingHref(activeListing.id, { status: activeListing.status })}
                   className="link-fill mt-0.5 inline-block text-sm font-medium text-foreground"
                 >
                   {activeListing.address}
@@ -544,15 +619,17 @@ export default function MessagesPage() {
                 </p>
 
                 <div className="mt-5 space-y-2 border-t border-black/[0.06] pt-4">
-                  <LiquidMetalButton
-                    variant="accent"
-                    fullWidth
-                    size="sm"
-                    disabled={converting}
-                    onClick={handleConvertToOffer}
-                  >
-                    {activeListing.mode === 'rent' ? 'Convert to application' : 'Convert to offer'}
-                  </LiquidMetalButton>
+                  {canConvertToOffer && (
+                    <LiquidMetalButton
+                      variant="accent"
+                      fullWidth
+                      size="sm"
+                      disabled={converting}
+                      onClick={handleConvertToOffer}
+                    >
+                      {activeListing.mode === 'rent' ? 'Convert to application' : 'Convert to offer'}
+                    </LiquidMetalButton>
+                  )}
 
                   <Link
                     href="/tours"
@@ -588,6 +665,14 @@ export default function MessagesPage() {
           targetTitle={`Conversation with ${activeConversation.counterpartyName}`}
         />
       )}
-    </AppShell>
+    </>
+  )
+}
+
+export default function MessagesPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <MessagesContent />
+    </Suspense>
   )
 }

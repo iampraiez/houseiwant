@@ -3,19 +3,25 @@
 import { Suspense, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'motion/react'
 import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { UserAvatar } from '@/components/ui/user-avatar'
+import { useApiQuery } from '@/lib/api/use-query'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
+import type { Listing } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 function SharedCollectionContent() {
+  const router = useRouter()
   const params = useSearchParams()
-  const { user, listings, savedIds, toggleSaveListing } = useHouseIWant()
+  const { hydrated, isAuthenticated, user, listings, savedIdSet, toggleSaveListing } =
+    useHouseIWant()
   const currency = user.currency ?? 'USD'
 
   const title = params.get('title')?.trim() || 'Shared shortlist'
@@ -23,25 +29,53 @@ function SharedCollectionContent() {
   const [savedAllDone, setSavedAllDone] = useState(false)
   const [copied, setCopied] = useState(false)
 
+  const idList = useMemo(
+    () =>
+      rawIds
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [rawIds],
+  )
+
+  // Public server fetch for shared shortlists so independent visitors see listings even when logged out
+  const { data: remoteShared, isLoading } = useApiQuery<{ items: Listing[] }>(
+    idList.length > 0 ? `/api/listings?ids=${encodeURIComponent(idList.join(','))}` : null,
+    {
+      enabled: idList.length > 0,
+      staleTimeMs: 30_000,
+    },
+  )
+
   const sharedListings = useMemo(() => {
-    const idList = rawIds
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
     if (idList.length === 0) return []
-    const byId = new Map(listings.map((l) => [l.id, l]))
-    return idList.map((id) => byId.get(id)).filter((l): l is NonNullable<typeof l> => Boolean(l))
-  }, [rawIds, listings])
+    const merged = new Map<string, Listing>()
+    listings.forEach((l) => merged.set(l.id, l))
+    ;(remoteShared?.items ?? []).forEach((l) => merged.set(l.id, l))
+    return idList.map((id) => merged.get(id)).filter((l): l is Listing => Boolean(l))
+  }, [idList, listings, remoteShared])
+
+  const requireAuthOrRun = (fn: () => void) => {
+    if (!isAuthenticated) {
+      haptic.tap()
+      const currentPath = `/saved/shared?${params.toString()}`
+      router.push(`/login?next=${encodeURIComponent(currentPath)}`)
+      return
+    }
+    fn()
+  }
 
   const handleSaveAll = () => {
-    haptic.success()
-    sharedListings.forEach((item) => {
-      if (!savedIds.includes(item.id)) {
-        toggleSaveListing(item.id)
-      }
+    requireAuthOrRun(() => {
+      haptic.success()
+      sharedListings.forEach((item) => {
+        if (!savedIdSet.has(item.id)) {
+          toggleSaveListing(item.id)
+        }
+      })
+      setSavedAllDone(true)
+      window.setTimeout(() => setSavedAllDone(false), 2400)
     })
-    setSavedAllDone(true)
-    window.setTimeout(() => setSavedAllDone(false), 2400)
   }
 
   const handleCopy = () => {
@@ -55,7 +89,6 @@ function SharedCollectionContent() {
 
   return (
     <div className="min-h-dvh">
-      {/* Minimal standalone top bar for independent visitors */}
       <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-[#fafaf8]/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link href="/" className="flex items-center gap-2">
@@ -89,13 +122,29 @@ function SharedCollectionContent() {
               )}
             </motion.button>
 
-            <Link
-              href="/search"
-              onClick={() => haptic.tap()}
-              className="rounded-full bg-[#EAF4FF] px-3.5 py-1.5 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 transition-colors hover:bg-[#dceeff]"
-            >
-              Explore homes
-            </Link>
+            {hydrated && isAuthenticated ? (
+              <Link
+                href={user.isAdmin ? '/admin' : '/saved'}
+                onClick={() => haptic.tap()}
+                className="inline-flex items-center gap-2 rounded-full bg-white py-1 pl-1.5 pr-3.5 text-xs font-medium text-foreground ring-1 ring-black/[0.08] transition-colors hover:bg-[#EAF4FF] hover:text-[#1f74d1]"
+              >
+                <UserAvatar
+                  name={user.name}
+                  avatarUrl={user.avatarUrl}
+                  isPlus={!user.isAdmin && user.subscription?.plan === 'plus'}
+                  size="sm"
+                />
+                <span>{user.isAdmin ? 'Admin Console' : 'My Saved'} →</span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                onClick={() => haptic.tap()}
+                className="rounded-full bg-[#EAF4FF] px-3.5 py-1.5 text-xs font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/40 transition-colors hover:bg-[#dceeff]"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -127,29 +176,40 @@ function SharedCollectionContent() {
                   : 'bg-white text-foreground/85 ring-1 ring-black/[0.09] hover:border-[#62B2FE]/50 hover:text-[#1f74d1]',
               )}
             >
-              {savedAllDone ? 'Saved to your shortlist' : 'Save all to my shortlist'}
+              {savedAllDone
+                ? 'Saved to your shortlist ✓'
+                : isAuthenticated
+                  ? 'Save all to my shortlist'
+                  : 'Sign in to save shortlist'}
             </motion.button>
           )}
         </div>
 
-        {sharedListings.length === 0 ? (
+        {isLoading && sharedListings.length === 0 ? (
+          <div className="mt-8">
+            <PageSkeleton variant="grid" />
+          </div>
+        ) : sharedListings.length === 0 ? (
           <section className="py-20 text-center">
             <p className="font-serif text-3xl text-foreground/85">This shared list is empty</p>
             <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
               The link may be incomplete or the shared homes are no longer listed.
             </p>
             <div className="mt-6 flex justify-center">
-              <LiquidMetalButton href="/search">Browse live homes</LiquidMetalButton>
+              <LiquidMetalButton href="/">Back to HOUSEIWANT</LiquidMetalButton>
             </div>
           </section>
         ) : (
           <section className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
             {sharedListings.map((item, idx) => {
-              const isSaved = savedIds.includes(item.id)
+              const isSaved = isAuthenticated && savedIdSet.has(item.id)
+              const detailHref = isAuthenticated
+                ? getListingHref(item.id, { status: item.status })
+                : `/login?next=${encodeURIComponent(getListingHref(item.id, { status: item.status }))}`
               return (
                 <article key={item.id} className="group flex flex-col">
                   <Link
-                    href={`/listing/${item.id}`}
+                    href={detailHref}
                     onClick={() => haptic.tap()}
                     className="relative block aspect-[16/10] w-full overflow-hidden rounded-3xl bg-muted"
                   >
@@ -165,19 +225,21 @@ function SharedCollectionContent() {
 
                   <div className="mt-3.5 flex items-center justify-between gap-2">
                     <Link
-                      href={`/listing/${item.id}`}
+                      href={detailHref}
                       className="text-lg font-semibold tracking-tight text-foreground tabular-nums"
                     >
-                      {formatListingPrice(item.price, item.mode, currency)}
+                      {formatListingPrice(item.price, item.mode, currency, item.currency)}
                     </Link>
 
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.85 }}
-                      onClick={() => {
-                        haptic.step()
-                        toggleSaveListing(item.id)
-                      }}
+                      onClick={() =>
+                        requireAuthOrRun(() => {
+                          haptic.step()
+                          toggleSaveListing(item.id)
+                        })
+                      }
                       aria-label={isSaved ? 'Remove from saved' : 'Save home'}
                       title={isSaved ? 'Saved' : 'Save home'}
                       className={cn(
@@ -194,7 +256,7 @@ function SharedCollectionContent() {
                   </div>
 
                   <Link
-                    href={`/listing/${item.id}`}
+                    href={detailHref}
                     className="mt-0.5 text-sm font-medium text-foreground/90 transition-colors hover:text-[#1f74d1]"
                   >
                     {item.address}

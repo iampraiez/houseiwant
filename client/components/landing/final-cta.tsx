@@ -1,8 +1,15 @@
+'use client'
+
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Reveal } from '@/components/ui/reveal'
 import { BrandName } from '@/components/ui/logo'
+import { useHouseIWant } from '@/lib/store/houseiwant-store'
 
 export function FinalCta() {
+  const { hydrated, isAuthenticated, user } = useHouseIWant()
+  const signedIn = hydrated && isAuthenticated
+  const targetHref = signedIn ? (user.isAdmin ? '/admin' : '/dashboard') : '/signup'
+
   return (
     <section id="get-started" aria-labelledby="cta-heading" className="relative overflow-hidden px-5 py-28 sm:px-8 sm:py-40">
       <div
@@ -25,8 +32,8 @@ export function FinalCta() {
           Join thousands of buyers, renters, and sellers who found their place with <BrandName />.
         </p>
         <div className="mt-12">
-          <LiquidMetalButton href="/signup" size="lg">
-            Get Started
+          <LiquidMetalButton href={targetHref} size="lg">
+            {signedIn ? (user.isAdmin ? 'Open Admin Console' : 'Go to Dashboard') : 'Get Started'}
             <svg viewBox="0 0 24 24" className="h-4 w-4 text-[#7dd3fc] transition-transform duration-300 group-hover:translate-x-0.5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M5 12h14M13 6l6 6-6 6" />
             </svg>

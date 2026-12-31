@@ -1,17 +1,20 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'motion/react'
 import heroHome from '@/public/images/hero-home-day.png'
 import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { haptic } from '@/lib/haptics'
-import { ApiError, apiFetch } from '@/lib/api/client'
+import { ApiError, IS_API_MOCKING, apiFetch } from '@/lib/api/client'
+import { safeInternalPath } from '@/lib/security'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import type { UserProfile } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 function EyeIcon({ visible }: { visible: boolean }) {
@@ -27,19 +30,82 @@ function EyeIcon({ visible }: { visible: boolean }) {
   )
 }
 
-export default function LoginPage() {
-  const router = useRouter()
-  const { user, updateUser } = useHouseIWant()
+interface LoginResponse {
+  ok: boolean
+  user?: UserProfile
+  isAdmin?: boolean
+  requires2fa?: boolean
+  needsOnboarding?: boolean
+}
 
-  const [email, setEmail] = useState('maya.lin@example.com')
-  const [password, setPassword] = useState('houseiwant2026')
+function LoginContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const { hydrated, isAuthenticated, user, applyAuthSession } = useHouseIWant()
+
+  const [email, setEmail] = useState(IS_API_MOCKING ? 'maya.lin@example.com' : '')
+  const [password, setPassword] = useState(IS_API_MOCKING ? 'houseiwant2026' : '')
   const [showPassword, setShowPassword] = useState(false)
+  const [requires2fa, setRequires2fa] = useState(false)
+  const [twoFaCode, setTwoFaCode] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+
+  // Redirect already-authenticated & verified users straight to their workspace
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || submitting || requires2fa) return
+    if (!user.verifications.email) {
+      router.replace(`/verify-email?email=${encodeURIComponent(user.email)}`)
+      return
+    }
+    router.replace(user.isAdmin ? '/admin' : user.hasCompletedOnboarding === false ? '/onboarding' : '/dashboard')
+  }, [hydrated, isAuthenticated, user.verifications.email, user.email, user.isAdmin, user.hasCompletedOnboarding, submitting, requires2fa, router])
+
+  const completeSignIn = async (res: LoginResponse) => {
+    if (!res.user) {
+      throw new Error('Authentication session could not be established.')
+    }
+    await applyAuthSession(res.user)
+    haptic.success()
+    setSubmitting(false)
+    if (res.isAdmin || res.user.isAdmin) {
+      router.push('/admin')
+      return
+    }
+    if (res.needsOnboarding || res.user.hasCompletedOnboarding === false) {
+      router.push('/onboarding')
+      return
+    }
+    const nextDest = safeInternalPath(searchParams.get('next'), '/dashboard')
+    router.push(nextDest)
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+
+    if (requires2fa) {
+      if (!twoFaCode.trim()) {
+        haptic.error()
+        setError('Enter your 6-digit authenticator code or a recovery code.')
+        return
+      }
+      haptic.step()
+      setSubmitting(true)
+      try {
+        const res = await apiFetch<LoginResponse>('/api/auth/2fa/challenge', {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim(), code: twoFaCode.trim() }),
+        })
+        await completeSignIn(res)
+      } catch (err) {
+        haptic.error()
+        setError(err instanceof ApiError ? err.message : 'Unable to verify code. Please try again.')
+        setSubmitting(false)
+      }
+      return
+    }
+
     if (!email.trim() || !password.trim()) {
       haptic.error()
       setError('Please enter your email and password.')
@@ -48,59 +114,27 @@ export default function LoginPage() {
 
     haptic.step()
     setSubmitting(true)
-    const cleanEmail = email.trim()
-    const isAdminLogin = cleanEmail.toLowerCase() === 'admin@houseiwant.com'
-    let needsOnboarding = !isAdminLogin && user.hasCompletedOnboarding === false
-
     try {
-      const res = await apiFetch<{ ok: boolean; isAdmin?: boolean; needsOnboarding?: boolean }>(
-        '/api/auth/login',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: cleanEmail, password }),
-        },
-      )
-      if (typeof res?.needsOnboarding === 'boolean') {
-        needsOnboarding = res.needsOnboarding
-      }
-    } catch (err) {
-      // Never swallow real HTTP auth rejections (401/403/400)
-      if (err instanceof ApiError) {
-        haptic.error()
-        setError(err.message)
+      const res = await apiFetch<LoginResponse>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim(), password }),
+      })
+      if (res.requires2fa) {
+        haptic.step()
+        setRequires2fa(true)
         setSubmitting(false)
         return
       }
-      // Keep demo flow smooth only when service workers are unavailable on non-HTTPS LAN IP
-      const isNewEmail = cleanEmail.toLowerCase() !== user.email.toLowerCase()
-      needsOnboarding = !isAdminLogin && (isNewEmail || user.hasCompletedOnboarding === false)
-    }
-
-    if (isAdminLogin) {
-      updateUser({
-        name: 'Admin Operator',
-        email: 'admin@houseiwant.com',
-        persona: 'admin',
-        isAdmin: true,
-        hasCompletedOnboarding: true,
-        verifications: { email: true, phone: true, identity: 'verified' },
-      })
-      haptic.success()
+      await completeSignIn(res)
+    } catch (err) {
+      haptic.error()
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to reach the authentication service. Check your connection and try again.',
+      )
       setSubmitting(false)
-      router.push('/admin')
-      return
     }
-
-    updateUser({
-      email: cleanEmail,
-      name: user.isAdmin ? 'Maya Lin' : user.name,
-      persona: user.persona === 'admin' ? 'buyer' : user.persona,
-      isAdmin: false,
-      hasCompletedOnboarding: !needsOnboarding,
-    })
-    haptic.success()
-    setSubmitting(false)
-    router.push(needsOnboarding ? '/onboarding' : '/dashboard')
   }
 
   return (
@@ -126,76 +160,164 @@ export default function LoginPage() {
             className="mx-auto w-full max-w-sm"
           >
             <h1 className="text-3xl font-medium tracking-[-0.03em] text-foreground">
-              Sign in to <BrandName />
+              {requires2fa ? (
+                'Two-factor check'
+              ) : (
+                <>
+                  Sign in to <BrandName />
+                </>
+              )}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              Pick up your saved searches, private messages, and live offer timelines.
+              {requires2fa
+                ? `Enter the 6-digit code from your authenticator app (or a recovery code) for ${email.trim()}.`
+                : 'Pick up your saved searches, private messages, and live offer timelines.'}
             </p>
 
-            <form onSubmit={handleSubmit} className="mt-8 space-y-4">
-              <label className="block">
-                <span className="text-xs font-medium text-foreground/80">Email address</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none"
-                />
-              </label>
+            {IS_API_MOCKING && !requires2fa && (
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">Demo login:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.tap()
+                    setEmail('maya.lin@example.com')
+                    setPassword('houseiwant2026')
+                    setError('')
+                  }}
+                  className="rounded-full bg-[#EAF4FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1f74d1] ring-1 ring-[#62B2FE]/35"
+                >
+                  Consumer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.tap()
+                    setEmail('admin@houseiwant.com')
+                    setPassword('houseiwant2026')
+                    setError('')
+                  }}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-foreground/75 ring-1 ring-black/[0.08] hover:text-[#1f74d1]"
+                >
+                  Admin Console
+                </button>
+              </div>
+            )}
 
-              <label className="block">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground/80">Password</span>
-                  <Link
-                    href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ''}`}
-                    className="link-fill text-xs font-medium"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-                <div className="relative mt-1.5">
+            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+              {requires2fa ? (
+                <label className="block">
+                  <span className="text-xs font-medium text-foreground/80">
+                    Authenticator or recovery code
+                  </span>
                   <input
-                    type={showPassword ? 'text' : 'password'}
+                    type="text"
+                    autoFocus
                     required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={cn(
-                      'w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 pr-12 text-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none',
-                      showPassword
-                        ? 'text-sm tracking-normal'
-                        : 'text-[16px] leading-snug tracking-[0.16em]',
-                    )}
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    placeholder="e.g. 482916 or HIW-8421-K9"
+                    className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-base text-foreground placeholder:text-sm placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <EyeIcon visible={showPassword} />
-                  </button>
-                </div>
-              </label>
+                  {IS_API_MOCKING && (
+                    <span className="mt-1.5 block text-[11px] text-muted-foreground">
+                      Preview mode: enter any valid 6-digit code (except 000000) or recovery code{' '}
+                      <span className="font-medium text-foreground">HIW-8421-K9</span>.
+                    </span>
+                  )}
+                </label>
+              ) : (
+                <>
+                  <label className="block">
+                    <span className="text-xs font-medium text-foreground/80">Email address</span>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="mt-1.5 w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 text-base text-foreground placeholder:text-muted-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none sm:text-sm"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-foreground/80">Password</span>
+                      <Link
+                        href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ''}`}
+                        className="link-fill text-xs font-medium"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
+                    <div className="relative mt-1.5">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className={cn(
+                          'w-full rounded-2xl border border-black/[0.09] bg-white/90 px-4 py-3 pr-12 text-foreground focus:border-[#62B2FE] focus:bg-white focus:outline-none',
+                          showPassword
+                            ? 'text-base tracking-normal sm:text-sm'
+                            : 'text-[16px] leading-snug tracking-[0.16em]',
+                        )}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <EyeIcon visible={showPassword} />
+                      </button>
+                    </div>
+                  </label>
+                </>
+              )}
 
               {error && (
-                <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{error}</p>
+                <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  {error}
+                </p>
               )}
 
               <div className="pt-2">
                 <LiquidMetalButton type="submit" variant="accent" fullWidth disabled={submitting}>
-                  {submitting ? <Spinner label="Signing in" /> : 'Sign in'}
+                  {submitting ? (
+                    <Spinner label={requires2fa ? 'Verifying' : 'Signing in'} />
+                  ) : requires2fa ? (
+                    'Verify & continue'
+                  ) : (
+                    'Sign in'
+                  )}
                 </LiquidMetalButton>
               </div>
             </form>
 
-            <p className="mt-6 text-center text-xs text-muted-foreground">
-              New to <BrandName />?{' '}
-              <Link href="/signup" className="link-fill font-medium">
-                Create your free account
-              </Link>
-            </p>
+            {requires2fa ? (
+              <p className="mt-6 text-center text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.tap()
+                    setRequires2fa(false)
+                    setTwoFaCode('')
+                    setError('')
+                  }}
+                  className="link-fill font-medium"
+                >
+                  ← Use a different account
+                </button>
+              </p>
+            ) : (
+              <p className="mt-6 text-center text-xs text-muted-foreground">
+                New to <BrandName />?{' '}
+                <Link href="/signup" className="link-fill font-medium">
+                  Create your free account
+                </Link>
+              </p>
+            )}
           </motion.main>
         </div>
 
@@ -205,7 +327,7 @@ export default function LoginPage() {
             src={heroHome}
             alt="Bright modern home with timber facade on a sunny morning"
             fill
-            priority
+            loading="eager"
             placeholder="blur"
             sizes="(min-width: 768px) 50vw, 100vw"
             className="object-cover"
@@ -233,5 +355,13 @@ export default function LoginPage() {
         </aside>
       </div>
     </div>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <LoginContent />
+    </Suspense>
   )
 }

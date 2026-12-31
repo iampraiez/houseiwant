@@ -10,7 +10,7 @@ import { BrandName } from '@/components/ui/logo'
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button'
 import { Spinner } from '@/components/ui/spinner'
 import { haptic } from '@/lib/haptics'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, IS_API_MOCKING, apiFetch } from '@/lib/api/client'
 
 function ForgotPasswordForm() {
   const searchParams = useSearchParams()
@@ -32,18 +32,21 @@ function ForgotPasswordForm() {
 
     haptic.step()
     setSubmitting(true)
-    let resetPath = `/reset-password?token=hiw-reset-2026&email=${encodeURIComponent(trimmed)}`
     try {
-      const res = await apiFetch<{ ok: boolean; resetPath: string }>('/api/auth/forgot-password', {
+      const res = await apiFetch<{ ok: boolean; resetPath?: string }>('/api/auth/forgot-password', {
         method: 'POST',
         body: JSON.stringify({ email: trimmed }),
       })
-      if (res?.resetPath) resetPath = res.resetPath
-    } catch {
-      // Fallback smoothly to demo reset path
-    } finally {
-      setSentPath(resetPath)
+      setSentPath(res?.resetPath ?? 'sent')
       haptic.success()
+    } catch (err) {
+      haptic.error()
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to send reset link right now. Please try again.',
+      )
+    } finally {
       setSubmitting(false)
     }
   }
@@ -108,14 +111,22 @@ function ForgotPasswordForm() {
                 className="mt-6 rounded-2xl border border-[#62B2FE]/35 bg-brand-tint/55 p-4 text-center"
               >
                 <p className="text-xs font-medium text-foreground">
-                  Reset link sent to {email.trim()}
+                  If an account exists for {email.trim()}, a reset link has been sent.
                 </p>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Check your inbox, or continue directly in preview mode:
-                </p>
-                <Link href={sentPath} className="link-fill mt-2 inline-block text-xs font-medium">
-                  Go to Reset Password →
-                </Link>
+                {IS_API_MOCKING && sentPath.startsWith('/') ? (
+                  <>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Check your inbox, or continue directly in preview mode:
+                    </p>
+                    <Link href={sentPath} className="link-fill mt-2 inline-block text-xs font-medium">
+                      Go to Reset Password →
+                    </Link>
+                  </>
+                ) : (
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Check your inbox (and spam folder) for the recovery link.
+                  </p>
+                )}
               </motion.div>
             )}
 

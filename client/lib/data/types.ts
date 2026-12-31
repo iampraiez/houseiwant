@@ -36,6 +36,8 @@ export interface Listing {
   state: string
   zip: string
   mode: ListingMode
+  /** Native currency entered by the seller/landlord (defaults to 'USD' if omitted). */
+  currency?: 'USD' | 'NGN'
   price: number
   previousPrice?: number
   beds: number
@@ -51,6 +53,9 @@ export interface Listing {
   amenities: string[]
   /** Percentage coordinates (0-100) for the synchronized interactive map view. */
   mapPos: { x: number; y: number }
+  /** Optional geographic coordinates for real OpenStreetMap viewport centering. */
+  lat?: number
+  lng?: number
   provenance: ListingProvenance
   taxAnnual?: number
   hoaMonthly?: number
@@ -79,6 +84,7 @@ export interface SavedSearch {
   id: string
   name: string
   mode: ListingMode
+  currency?: 'USD' | 'NGN'
   query: string
   maxPrice?: number
   minBeds?: number
@@ -119,6 +125,7 @@ export interface Conversation {
   counterpartyRole: string
   unreadCount: number
   lastActivity: string
+  muted?: boolean
   messages: ChatMessage[]
 }
 
@@ -179,10 +186,13 @@ export interface DocumentItem {
   transactionId?: string
   fileName: string
   fileSize: string
+  fileUrl?: string
   uploadedAt: string
   uploadedBy: string
   version: number
   eSignStatus: ESignStatus
+  signedAt?: string
+  signedBy?: string
   partyOnly: boolean
   retentionNotice: string
 }
@@ -232,6 +242,17 @@ export interface UserProfile {
     phone: boolean
     identity: 'verified' | 'pending' | 'unstarted'
   }
+  kycSubmission?: {
+    idType: 'nin' | 'passport' | 'drivers_license'
+    idNumberMasked: string
+    fileName: string
+    submittedAt: string
+  }
+  showingAvailability?: {
+    days: string[]
+    window: string
+    autoConfirmVerified: boolean
+  }
   notifications: {
     priceDrops: { email: boolean; inApp: boolean }
     messages: { email: boolean; inApp: boolean }
@@ -239,4 +260,39 @@ export interface UserProfile {
     tours: { email: boolean; inApp: boolean }
   }
   mfaEnabled: boolean
+}
+
+export interface SupportTicket {
+  id: string
+  category: string
+  subject: string
+  message?: string
+  status: 'open' | 'resolved'
+  createdAt: string
+}
+
+export interface AdminManagedUser {
+  id: string
+  name: string
+  email: string
+  role: 'Buyer' | 'Renter' | 'Seller'
+  verified: boolean
+  status: 'active' | 'suspended'
+  listings: number
+  joined: string
+}
+
+export interface AdminFeatureFlag {
+  key: string
+  label: string
+  desc: string
+  enabled: boolean
+}
+
+export interface AdminAuditLogEntry {
+  id: string
+  timestamp: string
+  actor: string
+  action: string
+  target: string
 }

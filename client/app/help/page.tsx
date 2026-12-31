@@ -2,10 +2,14 @@
 
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { AppShell } from '@/components/app/app-shell'
 import { EditorialPage } from '@/components/landing/editorial-page'
 import { Spinner } from '@/components/ui/spinner'
-import { apiFetch } from '@/lib/api/client'
+import { ApiError, apiFetch } from '@/lib/api/client'
+import { useApiQuery } from '@/lib/api/use-query'
+import { useHouseIWant } from '@/lib/store/houseiwant-store'
 import { haptic } from '@/lib/haptics'
+import type { SupportTicket } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 type HelpCategory =
@@ -84,39 +88,30 @@ const TICKET_TOPICS = [
   'General question',
 ]
 
-interface SupportTicket {
-  id: string
-  category: string
-  subject: string
-  message: string
-  status: 'open' | 'in_review' | 'resolved'
-  createdAt: string
-}
-
-const INITIAL_TICKETS: SupportTicket[] = [
-  {
-    id: 'TKT-4821',
-    category: 'Listing or moderation question',
-    subject: 'Question on public-record check for 51 NE Fremont Ct',
-    message: 'Submitted my listing an hour ago — how long does standard review usually take?',
-    status: 'in_review',
-    createdAt: '2 hrs ago',
-  },
-]
-
 const SPRING = { type: 'spring' as const, stiffness: 460, damping: 28 }
 
 export default function HelpPage() {
+  const { hydrated, isAuthenticated } = useHouseIWant()
   const [query, setQuery] = useState('')
   const [activeCategory, setActiveCategory] = useState<HelpCategory>('All')
   const [openArticleId, setOpenArticleId] = useState<string | null>(ARTICLES[0].id)
 
-  // Support ticket state
-  const [tickets, setTickets] = useState<SupportTicket[]>(INITIAL_TICKETS)
+  // Persisted support ticket state backed by GET/POST /api/support/tickets
+  const { data: ticketData, refetch: refetchTickets } = useApiQuery<{ tickets: SupportTicket[] }>(
+    '/api/support/tickets',
+    {
+      enabled: hydrated && isAuthenticated,
+      staleTimeMs: 30_000,
+      invalidationPrefix: '/api/support/tickets',
+    },
+  )
+  const tickets = ticketData?.tickets ?? []
+
   const [topic, setTopic] = useState(TICKET_TOPICS[0])
   const [subject, setSubject] = useState('')
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [ticketError, setTicketError] = useState('')
   const [submittedId, setSubmittedId] = useState<string | null>(null)
 
   const filtered = useMemo(() => {
@@ -134,6 +129,7 @@ export default function HelpPage() {
 
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault()
+    setTicketError('')
     if (!subject.trim() || !message.trim()) return
     haptic.step()
     setSubmitting(true)
@@ -146,34 +142,26 @@ export default function HelpPage() {
           message: message.trim(),
         }),
       })
-      setTickets((prev) => [res, ...prev])
-      setSubmittedId(res.id)
-    } catch {
-      const fallback: SupportTicket = {
-        id: `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
-        category: topic,
-        subject: subject.trim(),
-        message: message.trim(),
-        status: 'open',
-        createdAt: 'Just now',
-      }
-      setTickets((prev) => [fallback, ...prev])
-      setSubmittedId(fallback.id)
-    } finally {
       setSubmitting(false)
+      setSubmittedId(res.id)
       haptic.success()
       setSubject('')
       setMessage('')
+      refetchTickets()
       window.setTimeout(() => setSubmittedId(null), 4000)
+    } catch (err) {
+      setSubmitting(false)
+      haptic.error()
+      setTicketError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to submit support ticket right now. Please try again.',
+      )
     }
   }
 
-  return (
-    <EditorialPage
-      eyebrow="Help Centre"
-      title="How can we help?"
-      description="Clear answers on how HOUSEIWANT works, how your privacy is protected, and direct support when you need a human."
-    >
+  const bodyContent = (
+    <>
       {/* Search + category filter */}
       <div className="space-y-4 pb-6">
         <div className="relative max-w-md">
@@ -321,6 +309,12 @@ export default function HelpPage() {
               />
             </div>
 
+            {ticketError && (
+              <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2 text-xs text-red-700">
+                {ticketError}
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <span className="text-xs text-[#1f74d1]">
                 {submittedId ? `Ticket ${submittedId} submitted ✓` : ''}
@@ -360,9 +354,7 @@ export default function HelpPage() {
                       'rounded-full px-2.5 py-0.5 text-[10px] font-medium capitalize',
                       t.status === 'resolved'
                         ? 'bg-emerald-50 text-emerald-700'
-                        : t.status === 'in_review'
-                          ? 'bg-[#EAF4FF] text-[#1f74d1]'
-                          : 'bg-amber-50 text-amber-800',
+                        : 'bg-amber-50 text-amber-800',
                     )}
                   >
                     {t.status.replace('_', ' ')}
@@ -377,6 +369,34 @@ export default function HelpPage() {
           </ul>
         </div>
       </section>
+    </>
+  )
+
+  if (hydrated && isAuthenticated) {
+    return (
+      <AppShell>
+        <div className="max-w-4xl">
+          <div className="border-b border-black/[0.07] pb-6">
+            <h1 className="text-2xl font-medium tracking-tight text-foreground sm:text-3xl">
+              Help Centre
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Clear answers on how HOUSEIWANT works, how your privacy is protected, and direct support when you need a human.
+            </p>
+          </div>
+          <div className="mt-6">{bodyContent}</div>
+        </div>
+      </AppShell>
+    )
+  }
+
+  return (
+    <EditorialPage
+      eyebrow="Help Centre"
+      title="How can we help?"
+      description="Clear answers on how HOUSEIWANT works, how your privacy is protected, and direct support when you need a human."
+    >
+      {bodyContent}
     </EditorialPage>
   )
 }

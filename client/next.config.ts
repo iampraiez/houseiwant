@@ -1,10 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Static export so the landing page deploys as plain files from `dist/`.
+  // Static export deploys cleanly to any CDN / Vercel static output (`dist/`).
   output: "export",
   distDir: "dist",
-  assetPrefix: process.env.NODE_ENV === "production" ? "/landing" : undefined,
+  assetPrefix: process.env.NEXT_PUBLIC_ASSET_PREFIX || undefined,
   allowedDevOrigins: ['172.20.10.2'],
   turbopack: {
     resolveAlias: {
@@ -17,7 +17,7 @@ const nextConfig: NextConfig = {
   },
   images: {
     unoptimized: true,
-    remotePatterns: [{ protocol: "https", hostname: "images.unsplash.com" }],
+    remotePatterns: [{ protocol: "https", hostname: "**" }],
   },
 };
 

@@ -3,9 +3,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
+import { Spinner } from '@/components/ui/spinner'
 import { useHouseIWant } from '@/lib/store/houseiwant-store'
+import { useApiQuery, useDebouncedValue } from '@/lib/api/use-query'
 import { formatListingPrice } from '@/lib/format'
+import { getListingHref, getOfferHref } from '@/lib/routes'
 import { haptic } from '@/lib/haptics'
+import type { ListingMode } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
 
 interface CommandPaletteProps {
@@ -20,6 +24,12 @@ interface SearchResultItem {
   subtitle?: string
   meta?: string
   href: string
+}
+
+interface FederatedSearchResponse {
+  results: SearchResultItem[]
+  total: number
+  tookMs: number
 }
 
 const PAGES: { label: string; hint: string; keywords: string; href: string }[] = [
@@ -41,28 +51,32 @@ const PAGES: { label: string; hint: string; keywords: string; href: string }[] =
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const router = useRouter()
-  const {
-    user,
-    listings,
-    savedIds,
-    collections,
-    savedSearches,
-    tours,
-    conversations,
-    transactions,
-    documents,
-  } = useHouseIWant()
+  const { user, listings, savedIdSet, conversations, transactions } = useHouseIWant()
 
   const currency = user.currency ?? 'USD'
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
 
-  const q = query.trim().toLowerCase()
+  const trimmed = query.trim()
+  const q = trimmed.toLowerCase()
+  const debouncedQ = useDebouncedValue(trimmed, 200)
+
+  // Federated server-indexed search (debounced + AbortController-cancelled + SWR cached)
+  const searchEndpoint = debouncedQ
+    ? `/api/search?q=${encodeURIComponent(debouncedQ)}&limit=5`
+    : null
+
+  const { data: remoteData, isFetching } = useApiQuery<FederatedSearchResponse>(searchEndpoint, {
+    enabled: open && Boolean(debouncedQ),
+    staleTimeMs: 30_000,
+    keepPreviousData: true,
+    invalidationPrefix: '/api/search',
+  })
 
   const results = useMemo<SearchResultItem[]>(() => {
     const items: SearchResultItem[] = []
 
-    // Empty-query state: high-signal, role-aware shortcuts (zero consumer slop for Admin)
+    // Empty-query state: instant zero-network, role-aware shortcuts
     if (!q) {
       if (user.isAdmin) {
         items.push(
@@ -84,7 +98,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         return items
       }
 
-      // 1. Live items needing attention (unread messages or counter-offers)
       const activeCounter = transactions.find((tx) => tx.status === 'countered')
       if (activeCounter) {
         const l = listings.find((x) => x.id === activeCounter.listingId)
@@ -94,7 +107,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           label: l?.address ?? activeCounter.counterpartyName,
           subtitle: activeCounter.nextAction,
           meta: 'Counter-offer',
-          href: `/offer/${activeCounter.id}`,
+          href: getOfferHref(activeCounter.id),
         })
       }
 
@@ -107,13 +120,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           label: `Reply to ${unreadConv.counterpartyName}`,
           subtitle: l?.address ?? unreadConv.counterpartyRole,
           meta: `${unreadConv.unreadCount} unread`,
-          href: '/messages',
+          href: `/messages?conversationId=${encodeURIComponent(unreadConv.id)}`,
         })
       }
 
-      // 2. User's own saved homes (up to 2)
       listings
-        .filter((l) => savedIds.includes(l.id))
+        .filter((l) => savedIdSet.has(l.id))
         .slice(0, 2)
         .forEach((l) => {
           items.push({
@@ -121,23 +133,20 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             group: 'Saved homes',
             label: l.address,
             subtitle: `${l.neighborhood}, ${l.city}`,
-            meta: formatListingPrice(l.price, l.mode, currency),
-            href: `/listing/${l.id}`,
+            meta: formatListingPrice(l.price, l.mode, currency, l.currency),
+            href: getListingHref(l.id, { status: l.status }),
           })
         })
 
-      // 3. Persona-aware quick destinations (4 clean items)
       const quickHrefs =
         user.persona === 'seller'
           ? ['/my-listings/new', '/my-listings', '/messages', '/account']
-          : user.persona === 'admin'
-            ? ['/admin', '/search?mode=buy', '/activity', '/account']
-            : [
-                user.persona === 'renter' ? '/search?mode=rent' : '/search?mode=buy',
-                '/tours',
-                '/activity',
-                '/saved',
-              ]
+          : [
+              user.persona === 'renter' ? '/search?mode=rent' : '/search?mode=buy',
+              '/tours',
+              '/activity',
+              '/saved',
+            ]
 
       quickHrefs.forEach((href) => {
         const p = PAGES.find((x) => x.href === href)
@@ -155,140 +164,42 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       return items
     }
 
-    // 1. Properties (live -> /listing/[id], draft/pending/dynamic -> /my-listings/preview?id=[id])
-    const matchedListings = listings
-      .filter((l) => {
-        const hay = `${l.title} ${l.address} ${l.neighborhood} ${l.city} ${l.state} ${l.propertyType} ${l.mode} ${l.amenities.join(' ')}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .slice(0, 5)
-
-    matchedListings.forEach((l) => {
-      const isPublic = (l.status === 'live' || l.status === 'under_offer') && !l.id.startsWith('listing-')
-      items.push({
-        id: `listing-${l.id}`,
-        group: 'Properties',
-        label: l.title,
-        subtitle: `${l.address} · ${l.neighborhood}, ${l.city}`,
-        meta: formatListingPrice(l.price, l.mode, currency),
-        href: isPublic ? `/listing/${l.id}` : `/my-listings/preview?id=${encodeURIComponent(l.id)}`,
-      })
+    // 1. Server-indexed federated results (properties, offers, tours, messages, docs, moderation)
+    const serverHits = remoteData?.results ?? []
+    serverHits.forEach((hit) => {
+      let formattedMeta = hit.meta
+      if (hit.group === 'Properties' && hit.meta && hit.meta.includes('|')) {
+        const [rawPrice, rawMode, rawCur] = hit.meta.split('|')
+        const priceNum = Number(rawPrice)
+        if (!Number.isNaN(priceNum) && (rawMode === 'buy' || rawMode === 'rent')) {
+          formattedMeta = formatListingPrice(
+            priceNum,
+            rawMode as ListingMode,
+            currency,
+            rawCur === 'NGN' ? 'NGN' : 'USD',
+          )
+        }
+      }
+      items.push({ ...hit, meta: formattedMeta })
     })
 
-    // 2. Offers & Rental Applications
-    transactions
-      .filter((tx) => {
-        const listing = listings.find((l) => l.id === tx.listingId)
-        const hay = `${tx.counterpartyName} ${tx.status} ${tx.kind} ${tx.nextAction} ${listing?.address ?? ''}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .slice(0, 3)
-      .forEach((tx) => {
-        const listing = listings.find((l) => l.id === tx.listingId)
-        const isSeed = tx.id === 'offer-alder-1' || tx.id === 'app-mercer-1'
-        items.push({
-          id: `tx-${tx.id}`,
-          group: 'Offers & Activity',
-          label: listing?.address ?? tx.counterpartyName,
-          subtitle: `${tx.kind === 'rental_application' ? 'Rental application' : 'Offer'} · ${tx.status.replace('_', ' ')}`,
-          meta: `v${tx.versions.length}`,
-          href: isSeed ? `/offer/${tx.id}` : `/activity?highlight=${encodeURIComponent(tx.id)}`,
-        })
-      })
-
-    // 3. Tours & Viewings
-    tours
-      .filter((t) => {
-        const listing = listings.find((l) => l.id === t.listingId)
-        const hay = `${t.date} ${t.timeSlot} ${t.type} ${t.status} ${listing?.address ?? ''}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .slice(0, 2)
-      .forEach((t) => {
-        const listing = listings.find((l) => l.id === t.listingId)
-        items.push({
-          id: `tour-${t.id}`,
-          group: 'Tours & Viewings',
-          label: listing?.address ?? 'Scheduled viewing',
-          subtitle: `${t.date} · ${t.timeSlot} (${t.type === 'virtual' ? 'Virtual' : 'In-person'})`,
-          meta: t.status,
-          href: '/tours',
-        })
-      })
-
-    // 4. Messages
-    conversations
-      .filter((c) => {
-        const listing = listings.find((l) => l.id === c.listingId)
-        const hay = `${c.counterpartyName} ${c.counterpartyRole} ${listing?.address ?? ''} ${c.messages.map((m) => m.text).join(' ')}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .slice(0, 3)
-      .forEach((c) => {
-        const listing = listings.find((l) => l.id === c.listingId)
-        items.push({
-          id: `conv-${c.id}`,
-          group: 'Messages',
-          label: c.counterpartyName,
-          subtitle: listing?.address ?? c.counterpartyRole,
-          meta: c.unreadCount > 0 ? `${c.unreadCount} unread` : c.lastActivity,
-          href: '/messages',
-        })
-      })
-
-    // 5. Documents
-    documents
-      .filter((d) => {
-        const hay = `${d.title} ${d.fileName} ${d.category} ${d.uploadedBy}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .slice(0, 3)
-      .forEach((d) => {
-        items.push({
-          id: `doc-${d.id}`,
-          group: 'Documents',
-          label: d.title,
-          subtitle: `${d.fileName} · ${d.category}`,
-          meta: `v${d.version}`,
-          href: '/documents',
-        })
-      })
-
-    // 6. Collections & Saved Searches
-    collections
-      .filter((c) => c.name.toLowerCase().includes(q))
-      .slice(0, 2)
-      .forEach((c) => {
-        items.push({
-          id: `col-${c.id}`,
-          group: 'Saved & Alerts',
-          label: c.name,
-          subtitle: `Saved collection · ${c.listingIds.length} homes`,
-          href: '/saved',
-        })
-      })
-
-    savedSearches
-      .filter((s) => `${s.name} ${s.query} ${s.mode}`.toLowerCase().includes(q))
-      .slice(0, 2)
-      .forEach((s) => {
-        items.push({
-          id: `ss-${s.id}`,
-          group: 'Saved & Alerts',
-          label: s.name,
-          subtitle: `${s.mode === 'rent' ? 'Rent' : 'Buy'} alert · ${s.alertFrequency}`,
-          href: `/search?mode=${s.mode}&q=${encodeURIComponent(s.query)}`,
-        })
-      })
-
-    // 7. Pages & Quick Actions (never expose Admin Console to non-admin users)
-    PAGES.filter(
-      (p) =>
-        (p.href !== '/admin' || Boolean(user.isAdmin)) &&
+    // 2. Instant static navigation pages (strictly gated by user.isAdmin)
+    PAGES.filter((p) => {
+      if (user.isAdmin) {
+        return (
+          (p.href === '/admin' || p.href === '/help') &&
+          (p.label.toLowerCase().includes(q) ||
+            p.hint.toLowerCase().includes(q) ||
+            p.keywords.includes(q))
+        )
+      }
+      return (
+        p.href !== '/admin' &&
         (p.label.toLowerCase().includes(q) ||
           p.hint.toLowerCase().includes(q) ||
-          p.keywords.includes(q)),
-    )
+          p.keywords.includes(q))
+      )
+    })
       .slice(0, 5)
       .forEach((p) => {
         items.push({
@@ -300,28 +211,28 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         })
       })
 
-    // 8. Always offer direct Explore search fallback when typing
-    items.push({
-      id: 'explore-fallback',
-      group: 'Explore',
-      label: `Search Explore for “${query.trim()}”`,
-      subtitle: 'Open full map & filters for this query',
-      href: `/search?q=${encodeURIComponent(query.trim())}`,
-    })
+    // 3. Direct Explore search fallback (consumer sessions)
+    if (!user.isAdmin) {
+      items.push({
+        id: 'explore-fallback',
+        group: 'Explore',
+        label: `Search Explore for “${trimmed}”`,
+        subtitle: 'Open full map & filters for this query',
+        href: `/search?q=${encodeURIComponent(trimmed)}`,
+      })
+    }
 
     return items
   }, [
     q,
-    query,
+    trimmed,
+    user.isAdmin,
     user.persona,
     listings,
-    savedIds,
+    savedIdSet,
     transactions,
-    tours,
     conversations,
-    documents,
-    collections,
-    savedSearches,
+    remoteData,
     currency,
   ])
 
@@ -421,9 +332,16 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search homes, offers, tours, messages, docs, or pages..."
+                placeholder={
+                  user.isAdmin
+                    ? 'Search moderation queue, listings, or help...'
+                    : 'Search homes, offers, tours, messages, docs, or pages...'
+                }
                 className="w-full bg-transparent text-base text-foreground placeholder:text-xs placeholder:text-muted-foreground focus:outline-none sm:text-sm sm:placeholder:text-sm"
               />
+              {isFetching && Boolean(q) && (
+                <Spinner className="h-3.5 w-3.5 shrink-0 text-[#1f74d1]" />
+              )}
               <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                 ESC
               </kbd>
