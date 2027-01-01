@@ -160,6 +160,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isSuspendedBlocked = Boolean(
     !user.isAdmin && user.accountStatus === 'suspended' && pathname !== '/help',
   )
+  const canRenderWorkspace = Boolean(
+    hydrated &&
+      isAuthenticated &&
+      user.verifications.email &&
+      !isAdminRouteBlocked &&
+      !isConsumerAdminBlocked &&
+      !isSuspendedBlocked,
+  )
 
   // Strict authentication, email verification, and role-based route boundary enforcement
   useEffect(() => {
@@ -271,6 +279,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!canRenderWorkspace) return
         e.preventDefault()
         setCmdOpen((v) => !v)
       }
@@ -282,7 +291,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [canRenderWorkspace])
 
   const isAdminSession = Boolean(user.isAdmin)
 
@@ -854,10 +863,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </AnimatePresence>
 
-      {/* Global Overlays (code-split & loaded lazily on first open) */}
-      {cmdLoaded ? <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} /> : null}
-      {notifLoaded ? <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} /> : null}
-      <PageCoachmark />
+      {/* Global Overlays (code-split & loaded lazily on first open; suppressed on suspended/redirect screens) */}
+      {cmdLoaded && canRenderWorkspace ? (
+        <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+      ) : null}
+      {notifLoaded && canRenderWorkspace ? (
+        <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
+      ) : null}
+      {canRenderWorkspace ? <PageCoachmark /> : null}
     </div>
   )
 }
